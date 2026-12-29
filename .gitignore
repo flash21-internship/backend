@@ -1,0 +1,21 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 업로드된 채용 문서
+uploads/
+
+# 환경 변수, 비밀값
+.env
+.env.*
+!.env.example
+
+# OS, 에디터, 로그
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

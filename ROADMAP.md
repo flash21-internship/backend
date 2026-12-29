@@ -8,6 +8,25 @@
 
 원천 DB는 담당자에게 전달받을 예정이다. 지금은 가상 데이터와 모의 AI 응답으로 구현을 시작한다. 아래 번호는 제안하는 PR 순서이며, 원천 DB 연동은 수령 시점에 병행한다.
 
+```mermaid
+flowchart TD
+    A["01 · FastAPI setup"] --> B["02 · API contracts and mock data"]
+    B --> C["03 · Conversations and access control"]
+    C --> D["04 · Criteria and SQL search"]
+    D --> E["05 · Candidate sets and result history"]
+    E --> F["06 · Document and vector search"]
+    F --> G["07 · Context limits and chat recovery"]
+    G --> H["08 · Integration tests and demo"]
+    S[("Source DB received")] --> M["Map source fields and IDs"]
+    M --> V["Connect read-only queries"]
+    C -->|Access tests passed| V
+    V --> T["Compare API results with reference SQL"]
+    D --> T
+    T -.->|When available| H
+```
+
+실선은 선행 작업을, 점선은 원천 DB가 준비됐을 때 추가할 검증을 나타낸다. DB 수령이 늦어져도 가상 데이터로 08단계까지 시연할 수 있다.
+
 | 순서 | 백엔드 작업 | 완료 기준 |
 |---|---|---|
 | 01 | FastAPI 프로젝트 초기화 | 새 환경에서 앱 실행, 상태 확인, 테스트를 재현할 수 있다. |

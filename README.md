@@ -15,6 +15,23 @@
 - 후속 검색은 서버가 기본 후보군 안으로 제한합니다. `public.professors`처럼 스키마를 직접 지정한 SQL은 거부합니다.
 - 실제 지원자 데이터는 로그인과 권한 관리가 준비된 뒤에 넣습니다.
 
+## 로컬 DB와 테스트
+
+PostgreSQL 18과 pgvector가 필요합니다. `.env.example`을 `.env`로 복사하고 `app` 계정과 DB를 만든 뒤, DB 관리자 계정으로 확장을 한 번 켭니다.
+
+```bash
+psql -d app -c "CREATE EXTENSION vector;"
+```
+
+가상 데이터는 빈 DB에 한 번 넣습니다.
+
+```bash
+psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -f db/schema.sql -f db/seed.sql
+```
+
+- `db/expected.json`: 예시 질문의 조건 JSON과 정답 교수·논문 ID, 확인 불가 교수 ID
+- `python -m pytest`: 임시 스키마에서 실행하고 되돌리므로 위에서 넣은 데이터는 바뀌지 않습니다.
+
 ## 프로젝트 개요
 
 채용 조건을 대화로 입력하거나 문서로 업로드하면, 조건에 맞는 교수를 찾아 근거와 함께 보여주는 채팅 서비스입니다.

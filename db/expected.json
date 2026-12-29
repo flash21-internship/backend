@@ -1,0 +1,38 @@
+[
+  {
+    "id": "top-first-author-2y",
+    "question": "최근 2년 내 유명학회에 1저자로 논문을 낸 교수",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 1, "first_author": true, "top_venue": true}},
+    "professor_ids": [1, 2, 3, 6],
+    "paper_ids": [1, 2, 5, 10],
+    "unknown_professor_ids": [4, 5]
+  },
+  {
+    "id": "top-first-author-2y-min-2",
+    "question": "최근 2년 내 유명학회 1저자 논문이 2편 이상인 교수",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 2, "first_author": true, "top_venue": true}},
+    "professor_ids": [3],
+    "paper_ids": [2, 10],
+    "unknown_professor_ids": []
+  },
+  {
+    "id": "robotics-top-first-author-3y",
+    "question": "로봇 분야에서 최근 3년 내 유명학회에 1저자로 논문을 낸 교수",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": "로봇", "paper": {"years": 3, "min_count": 1, "first_author": true, "top_venue": true}},
+    "professor_ids": [2, 4],
+    "paper_ids": [3, 5],
+    "unknown_professor_ids": []
+  },
+  {
+    "id": "empty-result",
+    "question": "데이터베이스 분야에서 최근 2년 내 유명학회에 1저자로 논문을 낸 교수",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": "데이터베이스", "paper": {"years": 2, "min_count": 1, "first_author": true, "top_venue": true}},
+    "professor_ids": [],
+    "paper_ids": [],
+    "unknown_professor_ids": []
+  }
+]

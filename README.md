@@ -20,7 +20,7 @@
 채용 조건을 대화로 입력하거나 문서로 업로드하면, 조건에 맞는 교수를 찾아 근거와 함께 보여주는 채팅 서비스입니다.
 AI는 조건 검색만 돕고, 채용과 탈락은 사람이 결정합니다.
 
-> 현재는 서비스 연결 상태만 확인하는 기본 골격입니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
+> 현재 상태 확인과 개발용 세션 인증을 지원합니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
 
 ## 전체 구조
 
@@ -76,3 +76,44 @@ Elasticsearch는 사용하지 않습니다. vLLM과 파인튜닝은 필요할 �
 5. 평가하고 시연을 준비합니다.
 
 API나 조건 JSON 형식을 바꾸는 PR은 관련 담당자가 모두 확인합니다.
+
+## B-02 개발용 로그인
+
+사용자 테이블이 정해지기 전에는 가상 계정만 사용합니다. 기본 계정은 없습니다.
+`AUTH_USERS_JSON`을 설정하지 않으면 로그인은 실패하며 상태 확인은 계속 사용할 수 있습니다.
+
+가상환경에서 아래 명령으로 개발용 비밀번호를 직접 입력합니다. 서버에는 Argon2id 해시를 전달합니다.
+계정 설정과 쿠키, 토큰을 저장소나 로그에 남기지 마세요.
+
+```bash
+python -m pip install -r requirements-dev.txt
+export AUTH_ORIGIN=http://localhost:8000
+export AUTH_USERS_JSON="$(python -c '
+import getpass, json
+from argon2 import PasswordHasher
+password = getpass.getpass("개발용 비밀번호: ")
+if not password:
+    raise SystemExit("비밀번호가 필요합니다.")
+print(json.dumps([dict(user_id="u1", username="demo", display_name="Demo",
+                       password_hash=PasswordHasher().hash(password))]))
+')"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+1. [Swagger UI](http://localhost:8000/api/docs)에서 `POST /api/auth/login`에 username 값 `demo`와 설정한 password를 보냅니다.
+2. 같은 브라우저에서 `GET /api/auth/me`로 사용자와 `csrf_token`을 확인합니다.
+3. `POST /api/auth/logout`의 `X-CSRF-Token`에 해당 값을 입력합니다. 성공하면 204, 이후 사용자 조회는 401입니다.
+
+통합 환경의 기본 `AUTH_ORIGIN`은 `http://localhost:3000`입니다. 실제 브라우저 출처와 포트까지 일치시킵니다.
+로그인에는 Origin이 필요하고, 로그인 후 변경 요청에는 Origin과 CSRF 헤더가 모두 필요합니다.
+HTTPS 출처에서는 Secure 쿠키를 사용합니다.
+
+### 후속 API 연결
+
+보호할 라우터에서 `CurrentSession`으로 사용자를 확인합니다. 조회 시 세션의 user_id로 범위를 제한하고,
+`require_owner`에 저장된 소유자 ID와 실제 상위 대화 ID, 경로의 대화 ID를 전달합니다.
+목록에도 동일한 사용자 필터를 적용합니다. 대화·문서·결과 조회는 해당 API를 구현할 때 연결합니다.
+
+세션은 발급 후 8시간 동안 단일 프로세스 메모리에 유지되며 재시작하면 모두 만료됩니다.
+실데이터 사용 전에는 C와 계정 저장 방식을 합의하고 공유 세션 저장소, 로그인 시도 제한,
+실제 리소스별 격리 검증을 완료해야 합니다.

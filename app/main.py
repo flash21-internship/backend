@@ -6,7 +6,8 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 
 from app.api import errors
-from app.api.routers import health
+from app.api.routers import auth, health
+from app.auth import AuthService
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,8 @@ def create_app() -> FastAPI:
             Exception: errors.internal_error,
         },
     )
+
+    app.state.auth = AuthService.from_env()
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):
@@ -47,6 +50,15 @@ def create_app() -> FastAPI:
                 "description": "공통 오류",
                 "headers": header,
             },
+        },
+    )
+    app.include_router(
+        auth.router,
+        prefix="/api",
+        responses={
+            401: {"model": errors.ErrorResponse},
+            403: {"model": errors.ErrorResponse},
+            422: {"model": errors.ErrorResponse},
         },
     )
     return app

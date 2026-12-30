@@ -1,0 +1,170 @@
+import json
+
+import pytest
+from argon2 import PasswordHasher
+from fastapi.testclient import TestClient
+
+from app.api.dependencies import CurrentSession, require_owner
+from app.auth import SESSION_SECONDS, AuthService
+from app.main import create_app
+
+ORIGIN = "https://demo.example"
+LOGIN = {"username": "alice", "password": "fixture-only"}
+
+
+@pytest.fixture(scope="module")
+def accounts():
+    hasher = PasswordHasher()
+    return json.dumps(
+        [
+            dict(
+                username=name,
+                user_id=uid,
+                display_name=name.title(),
+                password_hash=hasher.hash(LOGIN["password"]),
+            )
+            for name, uid in [("alice", "u1"), ("bob", "u2")]
+        ]
+    )
+
+
+@pytest.fixture
+def client(monkeypatch, accounts):
+    monkeypatch.setenv("AUTH_USERS_JSON", accounts)
+    monkeypatch.setenv("AUTH_ORIGIN", ORIGIN)
+    app = create_app()
+
+    # Test-only resources model two owners and two separate conversations of u1.
+    owners = {"c1": "u1", "c2": "u2", "c3": "u1"}
+    parents = {"d1": "c1", "r1": "c1", "d2": "c2", "r2": "c2", "d3": "c3", "r3": "c3"}
+
+    @app.get("/api/conversations/{cid}")
+    @app.get("/api/conversations/{cid}/documents/{rid}")
+    @app.get("/api/conversations/{cid}/results/{rid}")
+    def resource(cid: str, session: CurrentSession, rid: str | None = None):
+        parent = parents.get(rid, "") if rid else cid
+        require_owner(
+            session,
+            owner_id=owners.get(parent),
+            conversation_id=parent,
+            requested_cid=cid,
+        )
+        return {"ok": True}
+
+    with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as browser:
+        yield browser
+
+
+def login(client, username="alice"):
+    response = client.post("/api/auth/login", json={**LOGIN, "username": username})
+    assert response.status_code == 200
+    return response
+
+
+def test_session_lifecycle(client):
+    assert client.get("/api/auth/me").status_code == 401
+    response = login(client)
+    cookie = response.headers["set-cookie"]
+    for flag in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=lax",
+        "Path=/api",
+        f"Max-Age={SESSION_SECONDS}",
+    ]:
+        assert flag in cookie
+    identity = response.json()
+    assert identity == {
+        "user_id": "u1",
+        "display_name": "Alice",
+        "csrf_token": identity["csrf_token"],
+    }
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get("/api/auth/me").json() == identity
+    token = client.cookies["session"]
+    assert token not in response.text
+    csrf = {"X-CSRF-Token": identity["csrf_token"]}
+    for headers in [
+        {},
+        {"X-CSRF-Token": "bad"},
+        {**csrf, "Origin": "https://elsewhere.example"},
+    ]:
+        assert client.post("/api/auth/logout", headers=headers).status_code == 403
+    out = client.post("/api/auth/logout", headers=csrf)
+    assert out.status_code == 204 and not out.content
+    assert "session" not in client.cookies
+    client.cookies.set("session", token)
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_bad_login(client):
+    for body in [{**LOGIN, "password": "incorrect"}, {**LOGIN, "username": "unknown"}]:
+        response = client.post("/api/auth/login", json=body)
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "UNAUTHENTICATED"
+        assert body["password"] not in response.text
+    assert (
+        client.post("/api/auth/login", json={**LOGIN, "user_id": "u2"}).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/auth/login", json=LOGIN, headers={"Origin": "https://other.example"}
+        ).status_code
+        == 403
+    )
+    del client.headers["Origin"]
+    assert client.post("/api/auth/login", json=LOGIN).status_code == 403
+    assert "session" not in client.cookies
+
+
+def test_rotation_and_expiry(client, monkeypatch):
+    service = client.app.state.auth
+    monkeypatch.setattr(service, "_clock", lambda: 100)
+    first = login(client)
+    old = client.cookies["session"]
+    second = login(client, "bob")
+    assert second.json()["csrf_token"] != first.json()["csrf_token"]
+    assert client.cookies["session"] != old and service.get(old) is None
+    assert client.get("/api/auth/me").json()["user_id"] == "u2"
+    monkeypatch.setattr(service, "_clock", lambda: 100 + SESSION_SECONDS)
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_isolation(client):
+    root = "/api/conversations/"
+    assert client.get(root + "c1").status_code == 401
+    login(client)
+    for path in ["c1", "c1/documents/d1", "c1/results/r1"]:
+        assert client.get(root + path).status_code == 200
+    for path in [
+        "missing",
+        "c2",
+        "c2/documents/d2",
+        "c2/results/r2",
+        "c1/documents/d2",
+        "c1/results/r2",
+        "c1/documents/d3",
+        "c1/results/r3",
+        "c1/results/unknown",
+    ]:
+        response = client.get(root + path + "?user_id=u2")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "NOT_FOUND"
+    login(client, "bob")
+    assert client.get(root + "c1").status_code == 404
+    assert client.get(root + "c2").status_code == 200
+
+
+def test_default_and_invalid_configuration(monkeypatch):
+    monkeypatch.delenv("AUTH_USERS_JSON", raising=False)
+    monkeypatch.delenv("AUTH_ORIGIN", raising=False)
+    assert AuthService.from_env().login("demo", "demo", None) is None
+    monkeypatch.setenv("AUTH_ORIGIN", "http://external.example")
+    with pytest.raises(ValueError, match="AUTH_ORIGIN"):
+        AuthService.from_env()
+    monkeypatch.setenv("AUTH_ORIGIN", ORIGIN)
+    monkeypatch.setenv("AUTH_USERS_JSON", "private")
+    with pytest.raises(ValueError, match="AUTH_USERS_JSON") as error:
+        AuthService.from_env()
+    assert "private" not in str(error.value)

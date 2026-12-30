@@ -36,23 +36,22 @@ def current_session(
 ) -> Session:
     if not token:
         reject_credentials()
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return auth.get(token, refresh=True) or reject_credentials()
     session = auth.get(token)
     if session is None:
         reject_credentials()
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
-        check_origin(request, auth)
-        values = request.headers.getlist("X-CSRF-Token")
-        if (
-            len(values) != 1
-            or not values[0].isascii()
-            or not compare_digest(values[0], session.csrf_token)
-        ):
-            raise HTTPException(
-                403, ErrorDetail(code="FORBIDDEN", message="요청 검증에 실패했습니다.")
-            )
-    if auth.get(token, refresh=True) is None:
-        reject_credentials()
-    return session
+    check_origin(request, auth)
+    values = request.headers.getlist("X-CSRF-Token")
+    if (
+        len(values) != 1
+        or not values[0].isascii()
+        or not compare_digest(values[0], session.csrf_token)
+    ):
+        raise HTTPException(
+            403, ErrorDetail(code="FORBIDDEN", message="요청 검증에 실패했습니다.")
+        )
+    return auth.get(token, refresh=True) or reject_credentials()
 
 
 CurrentSession = Annotated[Session, Depends(current_session)]

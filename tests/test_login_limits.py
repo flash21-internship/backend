@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app.login_limits import LoginLimited, LoginLimits, PER_PEER, PER_USERNAME, TOTAL
+from app.login_limits import PER_PEER, PER_USERNAME, TOTAL, LoginLimited, LoginLimits
 
 
 def test_peer_and_global_limits():

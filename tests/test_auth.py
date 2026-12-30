@@ -5,7 +5,8 @@ from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import CurrentSession, require_owner
-from app.auth import SESSION_SECONDS, AuthService
+from app.auth import AuthService
+from app.auth_models import SESSION_SECONDS
 from app.main import create_app
 
 ORIGIN = "https://demo.example"
@@ -30,6 +31,7 @@ def accounts():
 
 @pytest.fixture
 def client(monkeypatch, accounts):
+    monkeypatch.setenv("AUTH_BACKEND", "memory")
     monkeypatch.setenv("AUTH_USERS_JSON", accounts)
     monkeypatch.setenv("AUTH_ORIGIN", ORIGIN)
     app = create_app()
@@ -120,14 +122,14 @@ def test_bad_login(client):
 
 def test_rotation_and_expiry(client, monkeypatch):
     service = client.app.state.auth
-    monkeypatch.setattr(service, "_clock", lambda: 100)
+    monkeypatch.setattr(service.store, "_clock", lambda: 100)
     first = login(client)
     old = client.cookies["session"]
     second = login(client, "bob")
     assert second.json()["csrf_token"] != first.json()["csrf_token"]
     assert client.cookies["session"] != old and service.get(old) is None
     assert client.get("/api/auth/me").json()["user_id"] == "u2"
-    monkeypatch.setattr(service, "_clock", lambda: 100 + SESSION_SECONDS)
+    monkeypatch.setattr(service.store, "_clock", lambda: 100 + SESSION_SECONDS)
     assert client.get("/api/auth/me").status_code == 401
 
 
@@ -157,6 +159,7 @@ def test_isolation(client):
 
 
 def test_default_and_invalid_configuration(monkeypatch):
+    monkeypatch.setenv("AUTH_BACKEND", "memory")
     monkeypatch.delenv("AUTH_USERS_JSON", raising=False)
     monkeypatch.delenv("AUTH_ORIGIN", raising=False)
     assert AuthService.from_env().login("demo", "demo", None, peer="local") is None
@@ -174,7 +177,7 @@ def test_login_limit_and_recovery(client, monkeypatch):
     from app.login_limits import PER_USERNAME, WINDOW_SECONDS
 
     now = [0]
-    monkeypatch.setattr(client.app.state.auth._limits, "_clock", lambda: now[0])
+    monkeypatch.setattr(client.app.state.auth.store._limits, "_clock", lambda: now[0])
     for _ in range(PER_USERNAME):
         response = client.post("/api/auth/login", json={**LOGIN, "password": "wrong"})
         assert response.status_code == 401
@@ -190,10 +193,10 @@ def test_login_limit_and_recovery(client, monkeypatch):
 
 
 def test_idle_expiry_and_absolute_deadline(client, monkeypatch):
-    from app.auth import IDLE_SECONDS
+    from app.auth_models import IDLE_SECONDS
 
     now = [0]
-    monkeypatch.setattr(client.app.state.auth, "_clock", lambda: now[0])
+    monkeypatch.setattr(client.app.state.auth.store, "_clock", lambda: now[0])
     login(client)
     now[0] += IDLE_SECONDS - 1
     assert client.get("/api/auth/me").status_code == 200
@@ -211,7 +214,7 @@ def test_idle_expiry_and_absolute_deadline(client, monkeypatch):
 
 
 def test_max_sessions_per_user(client):
-    from app.auth import MAX_SESSIONS
+    from app.auth_models import MAX_SESSIONS
 
     service = client.app.state.auth
     login(client, "bob")

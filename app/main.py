@@ -8,6 +8,7 @@ from starlette.exceptions import HTTPException
 from app.api import errors
 from app.api.routers import auth, health
 from app.auth import AuthService
+from app.auth_db import AuthUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,18 @@ def create_app() -> FastAPI:
     )
 
     app.state.auth = AuthService.from_env()
+
+    @app.exception_handler(AuthUnavailable)
+    async def auth_unavailable(request: Request, exc: AuthUnavailable):
+        return errors.error_response(
+            request,
+            503,
+            errors.ErrorDetail(
+                code="AUTH_UNAVAILABLE",
+                message="인증 저장소를 사용할 수 없습니다.",
+                retryable=True,
+            ),
+        )
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):
@@ -58,6 +71,7 @@ def create_app() -> FastAPI:
         auth.router,
         prefix="/api",
         responses={
+            503: {"model": errors.ErrorResponse},
             401: {"model": errors.ErrorResponse},
             403: {"model": errors.ErrorResponse},
             422: {"model": errors.ErrorResponse},

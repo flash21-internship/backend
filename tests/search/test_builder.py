@@ -162,3 +162,141 @@ def test_scie_is_independent_of_venue_and_other_indexes(db):
     assert [e["id"] for e in first["found_0"]] == ["J01"]
     assert [e["id"] for e in first["found_1"]] == ["R01"]
     assert split(run(db, criteria({**scie, "value": 2})))[0] == ["A03"]
+
+
+LEAD = ["1저자", "교신저자"]
+
+
+def accept(index, counts_as, *fields):
+    return {"fields": list(fields), "index": index, "counts_as": counts_as}
+
+
+def papers(count=1, years=None, authors=(), indexes=(), accepted=()):
+    value = {"min_count": count, "authors": list(authors), "indexes": list(indexes), "accepted": list(accepted)}
+    return {"id": "n", "field": "paper_count", "operator": "gte", "value": value, "years": years}
+
+
+@pytest.fixture
+def journal(db):
+    """A01에게 논문 한 편만 남기고, 모집 분야와 그 논문의 등급, 저자, 게재일을 바꿔 가며 판정한다."""
+    db.execute("DELETE FROM achievements WHERE apply_no = 'A01' AND id <> 'R01'")
+    db.execute("INSERT INTO code_labels VALUES ('author', 'W4', '교신저자')")
+    for label in ("SCIE", "SSCI", "A&HCI", "SCOPUS", "KCI", "기타"):
+        db.execute("INSERT INTO code_labels VALUES ('achievement', %s, '논문'), ('index', %s, %s)"
+                   " ON CONFLICT DO NOTHING", [label] * 3)
+
+    def judge(rule, field="인공지능", index="SCIE", author="W1", date="2025-12-05"):
+        db.execute("UPDATE code_labels SET label = %s WHERE kind = 'field' AND code = 'F1'", [field])
+        db.execute(
+            "UPDATE achievements SET kind_code = %s, author_code = %s, published_at = %s WHERE id = 'R01'",
+            [index, author, date],
+        )
+        wanted = criteria(degree("d"), preferred=[rule])
+        return next(r["rule_1"] for r in run(db, wanted) if r["apply_no"] == "A01")
+
+    return judge
+
+
+@pytest.mark.parametrize(
+    "field,actual,asked,verdict",
+    [
+        ("인공지능", "SCIE", "SCIE", True),
+        ("인공지능", "SSCI", "SCIE", False),  # 답하지 않은 분야에는 인정하지 않는다.
+        ("경영", "SCOPUS", "KCI", True),
+        ("경영", "SSCI", "SCIE", False),
+        ("컴퓨터", "SSCI", "SCIE", True),
+        ("컴퓨터", "A&HCI", "SCIE", True),
+        ("컴퓨터", "SCOPUS", "SCIE", False),
+        ("컴퓨터", "SCIE", "SSCI", False),  # 반대로는 인정하지 않는다.
+        ("인공지능", "K1", "SCIE", None),  # 등급을 알 수 없는 논문
+        ("인공지능", "K2", "SCIE", False),  # 특허
+    ],
+)
+def test_user_chooses_which_fields_accept_other_indexes(journal, field, actual, asked, verdict):
+    extra = [accept("SCOPUS", "KCI", "경영"), accept("SSCI", "SCIE", "컴퓨터"), accept("A&HCI", "SCIE", "컴퓨터")]
+    assert journal(papers(indexes=[asked], accepted=extra), field=field, index=actual) is verdict
+
+
+@pytest.mark.parametrize("field", ["경영정보", "컴퓨터공학 및 컴퓨터과학", "바이오신약 또는 AI신약"])
+def test_nothing_from_a_notice_is_built_in(journal, field):
+    assert journal(papers(indexes=["SCIE"]), field=field, index="SSCI") is False
+    assert journal(papers(indexes=["KCI"]), field=field, index="SCOPUS") is False
+
+
+def test_unknown_field_matters_only_for_the_exceptions(db, journal):
+    db.execute("UPDATE applicants SET field_code = NULL WHERE apply_no = 'A01'")
+    rule = papers(indexes=["SCIE"], accepted=[accept("SSCI", "SCIE", "컴퓨터")])
+    assert journal(rule, index="SCIE") is True
+    assert journal(rule, index="SSCI") is None
+    assert journal(rule, index="KCI") is False
+
+
+@pytest.mark.parametrize("author,verdict", [("W1", True), ("W2", True), ("W4", True), ("W3", False), (None, None)])
+def test_lead_author_is_first_or_corresponding(journal, author, verdict):
+    assert journal(papers(authors=LEAD), author=author) is verdict
+
+
+@pytest.mark.parametrize(
+    "date,years,verdict",
+    [
+        ("2023-01-01", 4, True), ("2022-12-31", 4, False), ("2022-12", 4, False), ("2022", 4, False),
+        ("2023", 4, True), ("2027-01-01", 4, False), (None, 4, None),
+        ("1990-01-01", None, True), ("2027-01-01", None, False),
+    ],
+)
+def test_period_starts_the_day_after(journal, date, years, verdict):
+    assert journal(papers(years=years), date=date) is verdict
+
+
+def test_paper_rules_do_not_share_conditions(db, journal):
+    journal(papers(), index="SSCI")
+    both = criteria({**papers(indexes=["SCIE"]), "id": "a"}, {**papers(indexes=["SSCI"]), "id": "b"}, op="or")
+    row = next(r for r in run(db, both) if r["apply_no"] == "A01")
+    assert (row["rule_0"], row["rule_1"]) == (False, True)
+    assert row["found_1"] == [{"id": "R01", "title": "[SSCI] 가상 논문 1"}]
+
+
+def group(id, name, **answers):
+    return {"id": id, "field": "field_group", "operator": "eq", "value": {"group": name, "answers": answers}}
+
+
+def test_field_group_and_answers(db):
+    db.execute("INSERT INTO code_labels VALUES ('group', 'F1', '이공')")  # 인공지능만 계열을 안다.
+    assert split(run(db, criteria(group("g", "이공")))) == (
+        ["A01", "A03", "A05", "A06", "A07", "A10"], ["A02", "A04", "A08", "A09"]
+    )
+    assert split(run(db, criteria(group("g", "이공", 로봇="이공")))) == (
+        ["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A09", "A10"], ["A08"]
+    )
+    # 답이 코드표보다 우선한다.
+    assert split(run(db, criteria(group("g", "이공", 로봇="인문", 인공지능="인문")))) == ([], ["A08"])
+
+
+@pytest.mark.parametrize(
+    "name,indexes,verdict",
+    [
+        ("이공", ["SCIE", "SCIE"], True), ("이공", ["SCIE", "SSCI"], False), ("인문", ["SSCI"], True),
+        ("인문", ["KCI", "KCI"], False), ("인문", ["KCI", "KCI", "KCI"], True), ("인문", ["KCI", "KCI", "K1"], None),
+        (None, ["SCIE", "SCIE"], None), (None, ["KCI"], False),  # 어느 계열이어도 미달이면 되물을 필요가 없다.
+    ],
+)
+def test_conditions_per_group_are_combined_from_rules(db, journal, name, indexes, verdict):
+    """계열마다 다른 자격도 사용자가 말한 조건의 조합만으로 표현한다."""
+    journal(papers())
+    if name:
+        db.execute("INSERT INTO code_labels VALUES ('group', 'F1', %s)", [name])
+    db.execute("DELETE FROM achievements")
+    for n, index in enumerate(indexes):
+        db.execute(
+            "INSERT INTO achievements (id, apply_no, kind_code, title, author_code, published_at)"
+            " VALUES (%s, 'A01', %s, '논문', 'W1', '2025-01-01')", [f"X{n}", index]
+        )
+
+    def rule(id, *args):
+        return {**papers(*args), "id": id}
+
+    either = {"op": "or", "items": [rule("a", 1, 4, LEAD, ["A&HCI", "SSCI", "SCIE"]), rule("b", 3, 4, LEAD, ["KCI"])]}
+    humanities = {"op": "and", "items": [group("h", "인문"), either]}
+    science = {"op": "and", "items": [group("s", "이공"), rule("c", 2, 4, LEAD, ["SCIE"])]}
+    met, unknown = split(run(db, criteria(humanities, science, op="or")))
+    assert ("A01" in met or (None if "A01" in unknown else False)) is verdict

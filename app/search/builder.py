@@ -85,11 +85,11 @@ PAPER_COUNT = """
            (array_agg(j.title ORDER BY j.id) FILTER (WHERE j.ok IS NULL))[1] AS any_title
     FROM (
       SELECT t.apply_no, t.paper_key, t.id, t.title,
-             t.first_author AND ({publication}) AND CASE
+             {qualifies} AND CASE
                WHEN t.first_day >= period.since AND t.last_day <= period.until THEN true
                WHEN t.last_day < period.since OR t.first_day > period.until THEN false
              END AS ok
-      FROM first_author_papers AS t
+      FROM {source} AS t
       CROSS JOIN (
         SELECT (%(as_of)s::date - make_interval(years => %({years})s))::date + {skip} AS since,
                %(as_of)s::date AS until
@@ -156,14 +156,29 @@ CAREER = f"""
   GROUP BY k.apply_no
 )"""
 
+# "최근 N년"은 N년 전 같은 날을 빼고 그다음 날부터 센다.
+# shortcut: 1저자 조건 두 개는 정답 데이터에 맞춰 그날을 포함한다. 예시 질문을 다시 만들 때 통일한다.
+FIRST_AUTHOR_COUNT = PAPER_COUNT.replace("{source}", "first_author_papers").replace("{skip}", "0")
+
 # 학회명과 학술지 등재 분류는 서로 독립적인 기준이다.
 PAPER_FILTERS = {
     "top_first_author_count": """CASE WHEN trim(t.venue) <> ''
         THEN lower(trim(t.venue)) IN (SELECT alias FROM top_venues) END""",
     "scie_first_author_count": "t.kind_code = 'SCIE'",
 }
+
+# 되물어 "재직 중"이라는 답을 받았을 때만 빈 종료일을 기준일로 본다.
+CAREER = CAREER.replace(
+    "{end}",
+    "CASE WHEN %({ongoing})s AND nullif(trim(c.ended_at), '') IS NULL THEN %(as_of)s::date ELSE e.last_day END",
+)
+
 COUNTED = {
-    **{key: PAPER_COUNT.replace("{publication}", expr) for key, expr in PAPER_FILTERS.items()},
+    **{
+        key: FIRST_AUTHOR_COUNT.replace("{qualifies}", f"t.first_author AND ({expr})")
+        for key, expr in PAPER_FILTERS.items()
+    },
+    "paper_count": PAPER_COUNT.replace("{qualifies}", "t.qualifies"),
     "degree": DEGREE,
     "career": CAREER,
 }

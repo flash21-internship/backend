@@ -2,7 +2,7 @@
 
 INSERT INTO code_labels (kind, code, label) VALUES
   ('field', 'F1', '인공지능'), ('field', 'F2', '로봇'), ('field', 'F3', '데이터베이스'),
-  ('achievement', 'K1', '논문'), ('achievement', 'SCIE', '논문'), ('achievement', 'K2', '특허'),
+  ('achievement', 'K1', '논문'), ('achievement', 'SCIE', '논문'), ('index', 'SCIE', 'SCIE'), ('achievement', 'K2', '특허'),
   ('author', 'W1', '1저자'), ('author', 'W2', '공동1저자'), ('author', 'W3', '공동저자'),
   ('level', 'L1', '학사'), ('level', 'L2', '석사'), ('level', 'L3', '박사'),
   ('workplace', 'P1', '대학'), ('workplace', 'P2', '산업체');

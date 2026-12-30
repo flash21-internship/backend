@@ -32,10 +32,12 @@ def transaction():
     return connect(StorageUnavailable, row_factory=dict_row)
 
 
-def reserve(conn, scope, key):
+def reserve(conn, scope, key, *, session=False):
     # Matching retries get a 409 while the original request is uncommitted.
+    # A session lock also survives commits, until this dedicated connection closes.
+    lock = "pg_try_advisory_lock" if session else "pg_try_advisory_xact_lock"
     row = conn.execute(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
+        f"SELECT {lock}(hashtextextended(%s, 0)) AS acquired",
         (f"b03:{scope}:{key}",),
     ).fetchone()
     if not row["acquired"]:
@@ -118,11 +120,12 @@ def append_message(
     as_of: date | None,
     key: str,
     *,
-    on_saved=None,
+    extract=None,
+    save_reply=None,
 ):
     with transaction() as conn:
-        reserve(conn, f"messages:{user_id}:{cid}", key)
-        owned(conn, user_id, cid, writing=True)
+        reserve(conn, f"messages:{user_id}:{cid}", key, session=True)
+        owned(conn, user_id, cid)
         existing = conn.execute(
             """
             SELECT id AS user_message_id, content, requested_as_of, as_of, created_at
@@ -138,25 +141,32 @@ def append_message(
                 raise KeyConflict
             assistant = conn.execute(
                 """
-                SELECT id AS assistant_message_id,draft FROM app.messages
+                SELECT id AS assistant_message_id,content AS assistant_content,draft FROM app.messages
                 WHERE conversation_id=%s AND role='assistant' AND request_key=%s
             """,
                 (cid, key),
             ).fetchone()
             if assistant:
-                existing.update(assistant, intent="search")
+                existing.update(assistant, intent="search" if assistant["draft"] else None)
             return existing
+        resolved = as_of or conn.execute(
+            "SELECT (clock_timestamp() AT TIME ZONE 'Asia/Seoul')::date AS today"
+        ).fetchone()["today"]
+        # Only reads so far. Release the transaction while the model runs.
+        conn.commit()
+        reply = extract(content, resolved) if extract else None
+        owned(conn, user_id, cid, writing=True)
         message = conn.execute(
             """
             INSERT INTO app.messages(conversation_id,role,content,request_key,requested_as_of,as_of)
-            VALUES (%s,'user',%s,%s,%s,COALESCE(%s::date,(clock_timestamp() AT TIME ZONE 'Asia/Seoul')::date))
+            VALUES (%s,'user',%s,%s,%s,%s)
             RETURNING id AS user_message_id,content,as_of,created_at
         """,
-            (cid, content, key, as_of, as_of),
+            (cid, content, key, as_of, resolved),
         ).fetchone()
 
-        if on_saved:
-            on_saved(conn, cid, key, message)
+        if reply:
+            save_reply(conn, cid, key, message, reply)
         return message
 
 

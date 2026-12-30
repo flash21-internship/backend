@@ -3,6 +3,7 @@
 import os
 
 from app import search_limits
+from app.first_search.ai import RemoteAI
 from app.first_search.contracts import Extractor, SearchService
 from app.first_search.mocks import MockAI, MockSearch
 from app.first_search.service import FirstSearch
@@ -31,4 +32,10 @@ def build_first_search(extractor: Extractor | None = None) -> FirstSearch:
         search = database_search()
     else:
         raise ValueError("FIRST_SEARCH_BACKEND must be mock or database")
-    return FirstSearch(extractor if extractor is not None else MockAI(), search)
+    if extractor is None:
+        extractors = {"mock": MockAI, "ai": RemoteAI}
+        name = os.getenv("FIRST_SEARCH_EXTRACTOR") or "mock"
+        if name not in extractors:
+            raise ValueError("FIRST_SEARCH_EXTRACTOR must be mock or ai")
+        extractor = extractors[name]()
+    return FirstSearch(extractor, search)

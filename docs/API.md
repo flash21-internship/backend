@@ -49,7 +49,7 @@
 
 - `cid`는 생성 응답의 `conversation_id`(UUID)다. 제목은 1~200자이며 생략하면 “새 대화”다. 대화에는 `title`, `created_at`, `criteria_version`, `candidate_version`, `active_result_id`, `input_locked`가 포함된다.
 - 본문은 공백만으로 작성할 수 없으며 최대 16,000자다. `as_of`는 YYYY-MM-DD이며 생략하면 저장 시점의 한국 날짜를 사용한다.
-- 저장 응답은 `user_message_id`, `content`, `as_of`, `created_at`을 반환한다. 등록된 질문이면 `intent="search"`, `assistant_message_id`, `draft`도 반환한다. 일반 메시지는 새 조건 카드를 만들지 않는다. 이력에서는 `message_id`와 `role`(user 또는 assistant)을 사용한다.
+- 저장 응답은 `user_message_id`, `content`, `as_of`, `created_at`을 반환한다. 검색 질문이면 `intent="search"`, `assistant_message_id`, `assistant_content`, `draft`도 반환한다. `assistant_content`는 채팅에 보여 줄 답이며 조건으로 옮기지 못한 말과 이유가 들어간다. 조건을 하나도 찾지 못하면 `draft` 없이 답만 반환할 수 있다. 일반 메시지는 새 조건 카드를 만들지 않는다. 이력에서는 `message_id`와 `role`(user 또는 assistant)을 사용한다.
 
 ### 조건과 검색
 

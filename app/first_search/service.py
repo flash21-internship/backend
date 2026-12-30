@@ -51,13 +51,19 @@ class FirstSearch:
         self.search = search
         self.source = "mock" if isinstance(search, MockSearch) else "database"
 
-    def extract(self, conn, cid, key, message):
+    def extract(self, content, as_of):
+        """Call the model and return the assistant's text and draft, or None. No DB access."""
         try:
-            raw = self.ai.extract(message["content"], message["as_of"])
+            raw = self.ai.extract(content, as_of)
             if raw is None:
-                return
+                return None
+            notice = raw.pop("notice", None)
+            if notice is not None and not isinstance(notice, str):
+                raise InvalidAI
+            if raw.get("required") is None and notice:
+                return notice, None
             criteria = Criteria.model_validate(raw)
-            if criteria.as_of != message["as_of"]:
+            if criteria.as_of != as_of:
                 raise InvalidAI
         except TimeoutError:
             raise AITimeout from None
@@ -69,9 +75,23 @@ class FirstSearch:
             revision=1,
             unverifiable=self.search.unavailable(criteria),
         ).model_dump(mode="json")
-        store.save_draft(conn, cid, draft)
-        message_id = store.insert_assistant(conn, cid, key, criteria.as_of, draft)
-        message.update(assistant_message_id=message_id, draft=draft, intent="search")
+        text = "검색 조건을 확인해 주세요."
+        return f"{text} {notice}" if notice else text, draft
+
+    @staticmethod
+    def save_reply(conn, cid, key, message, reply):
+        content, draft = reply
+        if draft:
+            store.save_draft(conn, cid, draft)
+        message_id = store.insert_assistant(
+            conn, cid, key, message["as_of"], content, draft
+        )
+        message.update(
+            assistant_message_id=message_id,
+            assistant_content=content,
+            draft=draft,
+            intent="search" if draft else None,
+        )
 
     def execute(self, owner, cid, key, operation, body):
         if operation not in {"search", "edit", "cancel", "confirm"}:

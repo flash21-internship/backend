@@ -7,7 +7,6 @@ from app.search import builder, runner
 TYPES = {
     "top_first_author_count": "paper",
     "paper_count": "paper",
-    "paper_qualification": "paper",
     "degree": "degree",
     "career": "career",
 }
@@ -38,7 +37,7 @@ class DatabaseSearch:
                 Unknown(
                     criterion_id=rule.id,
                     application_id=apply_no,
-                    **_reason(row, n, rule, unavailable),
+                    **_reason(row, rule, unavailable),
                 )
                 for n, rule in enumerate(rules)
                 if row[f"rule_{n}"] is None
@@ -58,10 +57,10 @@ class DatabaseSearch:
         return Matches(items=items, unverifiable=missing)
 
 
-def _reason(row, n, rule, unavailable) -> dict:
+def _reason(row, rule, unavailable) -> dict:
     if rule.id in unavailable:
         return {"reason": unavailable[rule.id].reason}
-    if rule.field == "paper_qualification" and row[f"group_{n}"] is None and row["research_field"]:
+    if rule.field == "field_group" and row["research_field"]:
         field = row["research_field"]
         return {"reason": f"모집 분야 '{field}'의 계열을 알 수 없음", "ask_group_of": field}
     return {"reason": "판정에 필요한 값이 없거나 해석할 수 없음"}
@@ -70,7 +69,7 @@ def _reason(row, n, rule, unavailable) -> dict:
 def _evidence(row, met, fallback_rule_id) -> list[Evidence]:
     evidence = []
     for n, rule in met:
-        if rule.field == "research_field":
+        if rule.field in ("research_field", "field_group"):
             evidence.append(_profile(row, rule.id))
         for found in row.get(f"found_{n}") or []:
             title = (found["title"] or "").strip() or "(제목 없음)"

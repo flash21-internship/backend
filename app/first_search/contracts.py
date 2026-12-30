@@ -40,21 +40,32 @@ class Career(Contract):
     min_years: int = Field(strict=True, ge=1, le=100)
 
 
+Index = Literal["SCIE", "SSCI", "A&HCI", "SCOPUS", "KCI"]
+FieldGroup = Literal["인문", "이공"]
+
+
+class Accepted(Contract):
+    """적은 모집 분야에 한해 index 논문을 counts_as 논문으로 인정한다."""
+
+    fields: list[Label] = Field(min_length=1, max_length=50)
+    index: Index
+    counts_as: Index
+
+
 class Papers(Contract):
     """빈 목록은 제한 없음을 뜻한다. 주저자는 1저자와 교신저자를 함께 넣는다."""
 
     min_count: int = Field(strict=True, ge=1, le=1000)
     authors: list[Literal["1저자", "교신저자", "공동저자"]] = Field(default_factory=list, max_length=3)
-    indexes: list[Literal["SCIE", "SSCI", "A&HCI", "SCOPUS", "KCI"]] = Field(
-        default_factory=list, max_length=5
-    )
+    indexes: list[Index] = Field(default_factory=list, max_length=5)
+    accepted: list[Accepted] = Field(default_factory=list, max_length=10)
 
 
-class Qualification(Contract):
-    """groups에는 계열을 알 수 없는 모집 분야를 사용자에게 되물어 받은 답을 넣는다."""
+class GroupOfField(Contract):
+    """모집 분야의 계열. answers에는 계열을 알 수 없는 분야를 사용자에게 되물어 받은 답을 넣는다."""
 
-    notice: Literal["FAST"]
-    groups: dict[Label, Literal["인문", "이공"]] = Field(default_factory=dict, max_length=50)
+    group: FieldGroup
+    answers: dict[Label, FieldGroup] = Field(default_factory=dict, max_length=50)
 
 
 class Rule(Contract):
@@ -64,25 +75,23 @@ class Rule(Contract):
         "top_first_author_count",
         "sci_paper_count",
         "paper_count",
-        "paper_qualification",
+        "field_group",
         "degree",
         "career",
     ]
     operator: Literal["eq", "gte"]
-    value: Label | Degree | Career | Papers | Qualification | Annotated[int, Field(strict=True, ge=0, le=100000)]
+    value: Label | Degree | Career | Papers | GroupOfField | Annotated[int, Field(strict=True, ge=0, le=100000)]
     years: int | None = Field(default=None, strict=True, ge=1, le=100)
 
     @model_validator(mode="after")
     def valid_rule(self):
-        types = {"research_field": str, "degree": Degree, "career": Career}
+        types = {"research_field": str, "field_group": GroupOfField, "degree": Degree, "career": Career}
         if self.field in types:
             valid = (
                 self.operator == ("gte" if self.field == "career" else "eq")
                 and isinstance(self.value, types[self.field])
                 and self.years is None
             )
-        elif self.field == "paper_qualification":
-            valid = self.operator == "eq" and isinstance(self.value, Qualification) and self.years is None
         elif self.field == "paper_count":
             valid = self.operator == "gte" and isinstance(self.value, Papers)
         else:
@@ -141,7 +150,7 @@ class Unknown(Contract):
     criterion_id: str
     reason: str
     application_id: ApplicationId | None = None
-    # 값이 있으면 이 모집 분야의 계열을 사용자에게 되묻고, 답을 Qualification.groups에 넣어 다시 검색한다.
+    # 값이 있으면 이 모집 분야의 계열을 사용자에게 되묻고, 답을 GroupOfField.answers에 넣어 다시 검색한다.
     ask_group_of: Label | None = None
 
 

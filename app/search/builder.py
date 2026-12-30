@@ -48,26 +48,6 @@ top_papers AS (
   LEFT JOIN {_dates("achievements", "published_at")} AS d ON d.id = a.id
 )"""
 
-# 공고의 논문 자격 인정 기준. (모집 분야, 실제 학술지, 인정하는 학술지)
-# shortcut: 2027학년도 1학기 FAST 공고의 분야명만 담았다. 공고가 늘거나 분야명이 바뀌면 표로 옮긴다.
-SCOPUS_AS_KCI = [
-    "경영정보", "농업경제", "농업경제(전 분야)", "농업경제 전 분야", "예방의학", "의료윤리",
-    "의료∙생명공학 법 및 정책", "행정학 일반 또는 정책학 일반", "디지털패션디자인",
-]
-AHCI_AS_SCIE = ["컴퓨터공학 및 컴퓨터과학", "류마티스내과학", "생물정신의학"]
-SSCI_AS_SCIE = ["바이오신약 또는 AI신약", *AHCI_AS_SCIE]
-ACCEPTED = [
-    (SCOPUS_AS_KCI, "SCOPUS", "KCI"), (SSCI_AS_SCIE, "SSCI", "SCIE"), (AHCI_AS_SCIE, "A&HCI", "SCIE"),
-]
-
-# FAST 공고의 계열별 논문 자격. 최근 4년 주저자 논문이며, 인문은 앞의 둘 중 하나, 이공은 마지막을 충족해야 한다.
-LEAD = ["1저자", "교신저자"]
-QUALIFICATION = {
-    "a": Papers(min_count=1, authors=LEAD, indexes=["A&HCI", "SSCI", "SCIE"]),
-    "b": Papers(min_count=3, authors=LEAD, indexes=["KCI"]),
-    "c": Papers(min_count=2, authors=LEAD, indexes=["SCIE"]),
-}
-
 # 저자와 학술지 조건이 규칙마다 달라 규칙별로 만든다. 등급은 실적 분류 코드로 알 수 있다.
 PAPERS = f"""
 papers_{{n}} AS (
@@ -168,7 +148,7 @@ CAREER = f"""
   GROUP BY k.apply_no
 )"""
 
-# 공고의 "최근 4년"은 4년 전 같은 날을 빼고 그다음 날부터 센다.
+# "최근 N년"은 N년 전 같은 날을 빼고 그다음 날부터 센다.
 # shortcut: 유명학회 조건은 정답 데이터에 맞춰 그날을 포함한다. 예시 질문을 다시 만들 때 통일한다.
 TOP_PAPER_COUNT = PAPER_COUNT.replace("{source}", "top_papers").replace("{skip}", "0")
 
@@ -180,7 +160,6 @@ def build(criteria: Criteria) -> tuple[str, dict]:
 
     결과 컬럼: apply_no, research_field, verdict, 그리고 rule_ids() 순서대로
     rule_N(판정)과 found_N(근거 논문, 학위, 경력. 연구 분야와 SCI 조건에는 없다).
-    논문 자격 조건에는 group_N(모집 분야의 계열. 모르면 NULL)도 있다.
     """
     params = {"as_of": criteria.as_of}
     ctes, joins, verdicts, columns = [], [], [], []
@@ -191,6 +170,20 @@ def build(criteria: Criteria) -> tuple[str, dict]:
         if rule.field == "research_field":
             params[f"value_{n}"] = rule.value
             verdict = f"field.label = %(value_{n})s"
+        elif rule.field == "field_group":
+            params[f"value_{n}"] = rule.value.group
+            joins.append(
+                f"LEFT JOIN code_labels AS group_{n} ON group_{n}.kind = 'group' AND group_{n}.code = p.field_code"
+            )
+            verdict = f"group_{n}.label = %(value_{n})s"
+            if rule.value.answers:  # 되물어 받은 답이 코드표보다 우선한다.
+                answers = rule.value.answers
+                params[f"asked_{n}"] = list(answers)
+                params[f"chosen_{n}"] = [name for name, group in answers.items() if group == rule.value.group]
+                verdict = (
+                    f"CASE WHEN trim(field.label) = ANY(%(asked_{n})s) "
+                    f"THEN trim(field.label) = ANY(%(chosen_{n})s::text[]) ELSE {verdict} END"
+                )
         elif rule.field in COUNTED:
             if rule.field == "degree":
                 values = {"value": 1, "level": rule.value.level, "major": rule.value.major}
@@ -201,31 +194,18 @@ def build(criteria: Criteria) -> tuple[str, dict]:
                 ctes.append(_papers(n, rule.value, params))
             else:
                 values = {"value": rule.value, "years": rule.years}
-            verdict = _count(n, COUNTED[rule.field], values, params, ctes, joins)
+            cte = COUNTED[rule.field].replace("{name}", f"count_{n}")
+            cte = cte.replace("{source}", f"papers_{n}").replace("{skip}", "1")
+            for key, value in values.items():
+                params[f"{key}_{n}"] = value
+                cte = cte.replace(f"{{{key}}}", f"{key}_{n}")
+            ctes.append(cte)
+            joins.append(f"LEFT JOIN count_{n} ON count_{n}.apply_no = p.apply_no")
             columns.append(f"count_{n}.found AS found_{n}")
-        elif rule.field == "paper_qualification":
-            met = {}
-            for key, papers in QUALIFICATION.items():
-                ctes.append(_papers(f"{n}{key}", papers, params))
-                values = {"value": papers.min_count, "years": 4}
-                met[key] = _count(f"{n}{key}", PAPER_COUNT, values, params, ctes, joins)
-            joins.append(
-                f"LEFT JOIN code_labels AS group_{n} ON group_{n}.kind = 'group' AND group_{n}.code = p.field_code"
-            )
-            group = f"group_{n}.label"
-            for answer in set(rule.value.groups.values()):  # 되물어 받은 답이 코드표보다 우선한다.
-                key = f"{'humanities' if answer == '인문' else 'science'}_{n}"
-                params[key] = [name for name, chosen in rule.value.groups.items() if chosen == answer]
-                group = f"CASE WHEN trim(field.label) = ANY(%({key})s) THEN '{answer}' ELSE {group} END"
-            columns.append(f"{group} AS group_{n}")
-            # 임상의 PUBMED, 우수학술대회처럼 여기서 셀 수 없는 실적도 인정하는 분야는 미달로 단정하지 않는다.
+            confirmed, unknown = (f"coalesce(count_{n}.{c}, 0)" for c in ("confirmed", "unknown"))
             verdict = (
-                f"CASE {group} WHEN '인문' THEN ({met['a']}) OR ({met['b']}) WHEN '이공' THEN {met['c']} "
-                f"WHEN '이공(추가 인정)' THEN CASE WHEN {met['c']} THEN true END END"
-            )
-            columns.append(
-                f"CASE WHEN {group} <> '인문' THEN count_{n}c.found "
-                f"WHEN {met['a']} THEN count_{n}a.found ELSE count_{n}b.found END AS found_{n}"
+                f"CASE WHEN {confirmed} >= %(value_{n})s THEN true "
+                f"WHEN {confirmed} + {unknown} >= %(value_{n})s THEN NULL ELSE false END"
             )
         else:  # 판정 기준이 정해지지 않은 조건은 확인 불가로 둔다.
             verdict = "NULL::boolean"
@@ -248,22 +228,7 @@ ORDER BY p.apply_no""",
     )
 
 
-def _count(n: int | str, template: str, values: dict, params: dict, ctes: list, joins: list) -> str:
-    """지원자별로 세는 CTE를 더하고, 필요한 양을 채웠는지 판정하는 식을 반환한다."""
-    cte = template.replace("{name}", f"count_{n}").replace("{source}", f"papers_{n}").replace("{skip}", "1")
-    for key, value in values.items():
-        params[f"{key}_{n}"] = value
-        cte = cte.replace(f"{{{key}}}", f"{key}_{n}")
-    ctes.append(cte)
-    joins.append(f"LEFT JOIN count_{n} ON count_{n}.apply_no = p.apply_no")
-    confirmed, unknown = (f"coalesce(count_{n}.{c}, 0)" for c in ("confirmed", "unknown"))
-    return (
-        f"CASE WHEN {confirmed} >= %(value_{n})s THEN true "
-        f"WHEN {confirmed} + {unknown} >= %(value_{n})s THEN NULL ELSE false END"
-    )
-
-
-def _papers(n: int | str, papers: Papers, params: dict) -> str:
+def _papers(n: int, papers: Papers, params: dict) -> str:
     author = index = "true"
     if papers.authors:
         params[f"authors_{n}"] = papers.authors + (["공동1저자"] if "1저자" in papers.authors else [])
@@ -271,11 +236,12 @@ def _papers(n: int | str, papers: Papers, params: dict) -> str:
     if papers.indexes:
         params[f"indexes_{n}"] = papers.indexes
         index = f"idx.label = ANY(%(indexes_{n})s)"
-        for fields, actual, accepted_as in ACCEPTED:
-            if accepted_as in papers.indexes:
-                key = f"{actual.replace('&', '')}_fields_{n}"
-                params[key] = fields
-                index += f" OR (idx.label = '{actual}' AND field.label = ANY(%({key})s))"
+        for i, extra in enumerate(papers.accepted):
+            if extra.counts_as in papers.indexes:
+                params[f"accepted_{n}_{i}"], params[f"accepted_fields_{n}_{i}"] = extra.index, extra.fields
+                index += (
+                    f" OR (idx.label = %(accepted_{n}_{i})s AND trim(field.label) = ANY(%(accepted_fields_{n}_{i})s))"
+                )
     return PAPERS.replace("{n}", str(n)).replace("{author}", author).replace("{index}", f"({index})")
 
 

@@ -7,11 +7,10 @@ from app.api.errors import ErrorDetail
 from app.auth.postgres import PostgresStore
 from app.conversations import repository as db
 from app.first_search import service as flow
-from app.first_search.mocks import MockAI, MockSearch
 
 
-def services():
-    return flow.FirstSearch(MockAI(), MockSearch())
+def services(request: Request) -> flow.FirstSearch:
+    return request.app.state.first_search
 
 
 Services = Annotated[flow.FirstSearch, Depends(services)]

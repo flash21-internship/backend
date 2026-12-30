@@ -62,6 +62,17 @@ def confirm(conn, cid, version, confirmed):
     )
 
 
+def reserve_search(conn, cid):
+    # This dedicated connection closes on success or error. Its session lock
+    # survives the read commit without blocking messages or criteria changes.
+    acquired = conn.execute(
+        "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS acquired",
+        (f"initial-search:{cid}",),
+    ).fetchone()["acquired"]
+    if not acquired:
+        raise db.InProgress
+
+
 def existing_result(conn, cid, criteria_version):
     row = conn.execute(
         "SELECT * FROM app.initial_results WHERE conversation_id=%s AND criteria_version=%s",
@@ -78,17 +89,18 @@ def confirmed(conn, cid, criteria_version):
     return saved
 
 
-def activate(conn, cid, criteria_version, version, matches):
+def activate(conn, cid, criteria_version, version, matches, source):
     row = conn.execute(
         """
-        INSERT INTO app.initial_results(conversation_id,criteria_version,candidate_version,matches)
-        VALUES (%s,%s,%s,%s) RETURNING *
+        INSERT INTO app.initial_results(conversation_id,criteria_version,candidate_version,matches,source)
+        VALUES (%s,%s,%s,%s,%s) RETURNING *
     """,
         (
             cid,
             criteria_version,
             version,
             Jsonb(matches.model_dump(mode="json")),
+            source,
         ),
     ).fetchone()
     conn.execute(

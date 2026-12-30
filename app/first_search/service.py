@@ -1,4 +1,4 @@
-"""M1 state transitions. Only in-process mock services run inside the transaction."""
+"""M1 criteria and first-search state transitions."""
 
 from uuid import uuid4
 
@@ -14,6 +14,7 @@ from app.first_search.contracts import (
     Matches,
     SearchService,
 )
+from app.first_search.mocks import MockSearch
 
 
 class StaleVersion(Exception):
@@ -48,6 +49,7 @@ class FirstSearch:
     def __init__(self, ai: Extractor, search: SearchService):
         self.ai = ai
         self.search = search
+        self.source = "mock" if isinstance(search, MockSearch) else "database"
 
     def extract(self, conn, cid, key, message):
         try:
@@ -84,7 +86,7 @@ class FirstSearch:
                     raise db.KeyConflict
                 return saved["response"]
             if operation == "search":
-                result = self.initial(conn, cid, state, body)
+                result = self.initial(conn, owner, cid, state, body)
             else:
                 result = self.change(conn, cid, state, operation, body)
             store.record_request(conn, cid, operation, key, payload, result)
@@ -133,28 +135,41 @@ class FirstSearch:
             search_required=True,
         )
 
-    def initial(self, conn, cid, state, body):
+    def initial(self, conn, owner, cid, state, body):
         if body.criteria_version != state["criteria_version"]:
             raise StaleVersion
         row = store.existing_result(conn, cid, body.criteria_version)
-        if not row:
-            saved = store.confirmed(conn, cid, body.criteria_version)
-            criteria = Criteria.model_validate(
-                {k: saved[k] for k in Criteria.model_fields}
-            )
-            try:
-                raw = self.search.search(criteria)
-                if isinstance(raw, Matches):
-                    raw = raw.model_dump()
-                matches = Matches.model_validate(raw)
-                validate_references(matches, criteria)
-            except ValidationError:
-                raise InvalidSearchResponse from None
-            except TimeoutError:
-                raise SearchTimeout from None
-            version = (state["candidate_version"] or 0) + 1
-            row = store.activate(conn, cid, body.criteria_version, version, matches)
+        if row:
+            return page(row, None, body.limit)
+
+        store.reserve_search(conn, cid)
+        saved = store.confirmed(conn, cid, body.criteria_version)
+        criteria = Criteria.model_validate({k: saved[k] for k in Criteria.model_fields})
+        # Only reads so far. Release the conversation row before calling C.
+        conn.commit()
+        matches = self.fetch_matches(criteria)
+
+        state = db.owned(conn, owner, cid, writing=True)
+        if body.criteria_version != state["criteria_version"]:
+            raise StaleVersion
+        version = (state["candidate_version"] or 0) + 1
+        row = store.activate(
+            conn, cid, body.criteria_version, version, matches, self.source
+        )
         return page(row, None, body.limit)
+
+    def fetch_matches(self, criteria: Criteria) -> Matches:
+        try:
+            raw = self.search.search(criteria)
+            if isinstance(raw, Matches):
+                raw = raw.model_dump()
+            matches = Matches.model_validate(raw)
+            validate_references(matches, criteria)
+            return matches
+        except ValidationError:
+            raise InvalidSearchResponse from None
+        except TimeoutError:
+            raise SearchTimeout from None
 
 
 def result(owner, cid, rid, cursor, limit):
@@ -192,7 +207,7 @@ def page(row, cursor, limit):
     return dict(
         result_id=rid,
         label=f"R{version}",
-        source="mock",
+        source=row["source"],
         criteria_version=row["criteria_version"],
         candidate_version=version,
         base_result_id=None,

@@ -34,7 +34,7 @@ psql -d app -c "CREATE EXTENSION vector;"
 가상 데이터는 빈 DB에 한 번 넣습니다.
 
 ```bash
-psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -f db/schema.sql -f db/seed.sql
+psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -c "SET search_path TO public" -f db/schema.sql -f db/seed.sql
 ```
 
 검색은 읽기 전용 계정으로 실행합니다. DB 관리자 계정으로 한 번 만들고 비밀번호를 정합니다.

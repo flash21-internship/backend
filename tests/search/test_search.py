@@ -144,6 +144,8 @@ def test_guard_runs_before_connecting():
 
 
 def load(conn):
+    # 유저 이름이 app이면 테이블이 public이 아닌 app 스키마에 만들어져 검색 계정이 볼 수 없다.
+    conn.execute("SET search_path TO public")
     for name in ("schema.sql", "seed.sql", "reader.sql"):
         conn.execute((DB_DIR / name).read_text(encoding="utf-8"))
 

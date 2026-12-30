@@ -186,3 +186,7 @@ class SearchService(Protocol):
 
 class SearchRejected(Exception):
     pass
+
+
+class SearchUnavailable(Exception):
+    pass

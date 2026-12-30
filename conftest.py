@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import psycopg
@@ -5,6 +6,10 @@ import pytest
 from dotenv import load_dotenv
 
 load_dotenv()
+# 테스트가 개인 .env의 회사 DB와 매핑을 쓰지 않게 한다. 필요한 테스트는 직접 설정한다.
+for name in list(os.environ):
+    if name.startswith("SOURCE_DB_") or name == "FIRST_SEARCH_BACKEND":
+        del os.environ[name]
 
 DB_DIR = Path(__file__).parent / "db"
 

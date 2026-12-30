@@ -34,10 +34,20 @@ psql -d app -c "CREATE EXTENSION vector;"
 가상 데이터는 빈 DB에 한 번 넣습니다.
 
 ```bash
-psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -f db/schema.sql -f db/seed.sql
+psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -c "SET search_path TO public" -f db/schema.sql -f db/seed.sql
 ```
 
+검색은 읽기 전용 계정으로 실행합니다. DB 관리자 계정으로 한 번 만들고 비밀번호를 정합니다.
+
+```bash
+psql -d app -f db/reader.sql
+psql -d app -c "\\password search_reader"
+```
+
+가상 데이터로 검색하려면 `.env`의 `SOURCE_DB_*`를 `localhost`, `5432`, `app`, `search_reader`로 채우고 `SOURCE_DB_MAPPING`은 비워 둡니다.
+
 - `db/expected.json`: 예시 질문의 조건 JSON과 정답 지원 번호, 근거 ID, 확인 불가 지원 번호
+- `AUTH_TEST_POSTGRES=1 python -m pytest`: DB를 새로 만들 권한이 있는 계정으로 로그인부터 검색 결과까지 확인합니다. CI는 이 방식으로 실행합니다.
 - `python -m pytest`: 임시 스키마에서 실행하고 되돌리므로 위에서 넣은 데이터는 바뀌지 않습니다.
 
 ## 회사 DB 접속

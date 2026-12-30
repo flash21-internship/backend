@@ -222,3 +222,37 @@ def test_paper_rules_do_not_share_conditions(db, journal):
     row = next(r for r in run(db, both) if r["apply_no"] == "A01")
     assert (row["rule_0"], row["rule_1"]) == (False, True)
     assert row["found_1"] == [{"id": "R01", "title": "[SSCI] 가상 논문 1"}]
+
+
+@pytest.mark.parametrize(
+    "group,field,indexes,verdict",
+    [
+        ("이공", "인공지능", ["SCIE", "SCIE"], True),
+        ("이공", "인공지능", ["SCIE", "SSCI"], False),
+        ("이공", "컴퓨터공학 및 컴퓨터과학", ["SCIE", "SSCI"], True),
+        ("인문", "인공지능", ["SSCI"], True),
+        ("인문", "인공지능", ["KCI", "KCI"], False),
+        ("인문", "인공지능", ["KCI", "KCI", "KCI"], True),
+        ("인문", "인공지능", ["KCI", "KCI", "SCOPUS"], False),
+        ("인문", "경영정보", ["KCI", "KCI", "SCOPUS"], True),
+        ("인문", "인공지능", ["KCI", "KCI", "K1"], None),  # 한 편의 등급을 모름
+        ("이공(추가 인정)", "인공지능", ["SCIE", "SCIE"], True),
+        ("이공(추가 인정)", "인공지능", ["SCIE"], None),
+        (None, "인공지능", ["SCIE", "SCIE"], None),  # 계열을 모르는 분야
+    ],
+)
+def test_paper_qualification_follows_the_group_of_the_field(db, journal, group, field, indexes, verdict):
+    if group:
+        db.execute("INSERT INTO code_labels VALUES ('group', 'F1', %s)", [group])
+    rule = {"id": "q", "field": "paper_qualification", "operator": "eq", "value": "FAST"}
+    journal(rule, field=field)
+    db.execute("DELETE FROM achievements WHERE apply_no = 'A01'")
+    for n, index in enumerate(indexes):
+        db.execute(
+            "INSERT INTO achievements (id, apply_no, kind_code, title, author_code, published_at)"
+            " VALUES (%s, 'A01', %s, '논문', 'W1', '2025-01-01')", [f"X{n}", index]
+        )
+    row = next(r for r in run(db, criteria(degree("d"), preferred=[rule])) if r["apply_no"] == "A01")
+    assert row["rule_1"] is verdict
+    if verdict:
+        assert len(row["found_1"]) == len(indexes)

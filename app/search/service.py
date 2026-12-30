@@ -4,7 +4,13 @@ from app import source_db
 from app.first_search.contracts import Criteria, Evidence, Matches, Row, Unknown
 from app.search import builder, runner
 
-TYPES = {"top_first_author_count": "paper", "paper_count": "paper", "degree": "degree", "career": "career"}
+TYPES = {
+    "top_first_author_count": "paper",
+    "paper_count": "paper",
+    "paper_qualification": "paper",
+    "degree": "degree",
+    "career": "career",
+}
 
 
 class DatabaseSearch:

@@ -60,6 +60,14 @@ ACCEPTED = [
     (SCOPUS_AS_KCI, "SCOPUS", "KCI"), (SSCI_AS_SCIE, "SSCI", "SCIE"), (AHCI_AS_SCIE, "A&HCI", "SCIE"),
 ]
 
+# FAST 공고의 계열별 논문 자격. 최근 4년 주저자 논문이며, 인문은 앞의 둘 중 하나, 이공은 마지막을 충족해야 한다.
+LEAD = ["1저자", "교신저자"]
+QUALIFICATION = {
+    "a": Papers(min_count=1, authors=LEAD, indexes=["A&HCI", "SSCI", "SCIE"]),
+    "b": Papers(min_count=3, authors=LEAD, indexes=["KCI"]),
+    "c": Papers(min_count=2, authors=LEAD, indexes=["SCIE"]),
+}
+
 # 저자와 학술지 조건이 규칙마다 달라 규칙별로 만든다. 등급은 실적 분류 코드로 알 수 있다.
 PAPERS = f"""
 papers_{{n}} AS (
@@ -192,18 +200,25 @@ def build(criteria: Criteria) -> tuple[str, dict]:
                 ctes.append(_papers(n, rule.value, params))
             else:
                 values = {"value": rule.value, "years": rule.years}
-            cte = COUNTED[rule.field].replace("{name}", f"count_{n}")
-            cte = cte.replace("{source}", f"papers_{n}").replace("{skip}", "1")
-            for key, value in values.items():
-                params[f"{key}_{n}"] = value
-                cte = cte.replace(f"{{{key}}}", f"{key}_{n}")
-            ctes.append(cte)
-            joins.append(f"LEFT JOIN count_{n} ON count_{n}.apply_no = p.apply_no")
+            verdict = _count(n, COUNTED[rule.field], values, params, ctes, joins)
             columns.append(f"count_{n}.found AS found_{n}")
-            confirmed, unknown = (f"coalesce(count_{n}.{c}, 0)" for c in ("confirmed", "unknown"))
+        elif rule.field == "paper_qualification":
+            met = {}
+            for key, papers in QUALIFICATION.items():
+                ctes.append(_papers(f"{n}{key}", papers, params))
+                values = {"value": papers.min_count, "years": 4}
+                met[key] = _count(f"{n}{key}", PAPER_COUNT, values, params, ctes, joins)
+            joins.append(
+                f"LEFT JOIN code_labels AS group_{n} ON group_{n}.kind = 'group' AND group_{n}.code = p.field_code"
+            )
+            # 임상의 PUBMED, 우수학술대회처럼 여기서 셀 수 없는 실적도 인정하는 분야는 미달로 단정하지 않는다.
             verdict = (
-                f"CASE WHEN {confirmed} >= %(value_{n})s THEN true "
-                f"WHEN {confirmed} + {unknown} >= %(value_{n})s THEN NULL ELSE false END"
+                f"CASE group_{n}.label WHEN '인문' THEN ({met['a']}) OR ({met['b']}) WHEN '이공' THEN {met['c']} "
+                f"WHEN '이공(추가 인정)' THEN CASE WHEN {met['c']} THEN true END END"
+            )
+            columns.append(
+                f"CASE WHEN group_{n}.label <> '인문' THEN count_{n}c.found "
+                f"WHEN {met['a']} THEN count_{n}a.found ELSE count_{n}b.found END AS found_{n}"
             )
         else:  # 판정 기준이 정해지지 않은 조건은 확인 불가로 둔다.
             verdict = "NULL::boolean"
@@ -226,7 +241,22 @@ ORDER BY p.apply_no""",
     )
 
 
-def _papers(n: int, papers: Papers, params: dict) -> str:
+def _count(n: int | str, template: str, values: dict, params: dict, ctes: list, joins: list) -> str:
+    """지원자별로 세는 CTE를 더하고, 필요한 양을 채웠는지 판정하는 식을 반환한다."""
+    cte = template.replace("{name}", f"count_{n}").replace("{source}", f"papers_{n}").replace("{skip}", "1")
+    for key, value in values.items():
+        params[f"{key}_{n}"] = value
+        cte = cte.replace(f"{{{key}}}", f"{key}_{n}")
+    ctes.append(cte)
+    joins.append(f"LEFT JOIN count_{n} ON count_{n}.apply_no = p.apply_no")
+    confirmed, unknown = (f"coalesce(count_{n}.{c}, 0)" for c in ("confirmed", "unknown"))
+    return (
+        f"CASE WHEN {confirmed} >= %(value_{n})s THEN true "
+        f"WHEN {confirmed} + {unknown} >= %(value_{n})s THEN NULL ELSE false END"
+    )
+
+
+def _papers(n: int | str, papers: Papers, params: dict) -> str:
     author = index = "true"
     if papers.authors:
         params[f"authors_{n}"] = papers.authors + (["공동1저자"] if "1저자" in papers.authors else [])

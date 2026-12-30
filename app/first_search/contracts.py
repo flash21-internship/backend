@@ -57,6 +57,7 @@ class Rule(Contract):
         "top_first_author_count",
         "sci_paper_count",
         "paper_count",
+        "paper_qualification",
         "degree",
         "career",
     ]
@@ -73,6 +74,8 @@ class Rule(Contract):
                 and isinstance(self.value, types[self.field])
                 and self.years is None
             )
+        elif self.field == "paper_qualification":  # value는 자격 기준을 정한 채용 공고의 유형이다.
+            valid = self.operator == "eq" and self.value == "FAST" and self.years is None
         elif self.field == "paper_count":
             valid = self.operator == "gte" and isinstance(self.value, Papers)
         else:

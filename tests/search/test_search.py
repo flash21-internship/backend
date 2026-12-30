@@ -75,6 +75,9 @@ def test_paper_count_passes_the_guard_and_returns_evidence(db):
     value = {"min_count": 2, "authors": ["1저자", "교신저자"], "indexes": ["SCIE", "KCI"]}
     matches = search(db, criteria({"id": "n", "field": "paper_count", "operator": "gte", "value": value, "years": 4}))
     assert {r.application_id: [e.id for e in r.evidence] for r in matches.items}["A03"] == ["R04", "R05"]
+    db.execute("INSERT INTO code_labels VALUES ('group', 'F1', '이공')")
+    matches = search(db, criteria({"id": "q", "field": "paper_qualification", "operator": "eq", "value": "FAST"}))
+    assert [(r.application_id, [e.id for e in r.evidence]) for r in matches.items] == [("A03", ["R04", "R05"])]
 
 
 def test_zero_threshold_still_has_evidence(db):

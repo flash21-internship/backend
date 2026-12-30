@@ -9,50 +9,9 @@ from app.api.dependencies.conversations import services
 from app.auth.postgres import create_user
 from app.conversations import repository as db
 from app.first_search.contracts import Criteria, Search, SearchRejected
-from app.first_search.mocks import MockAI, MockSearch
+from app.first_search.mocks import MockAI, MockSearch, UnsupportedExample
 from app.first_search.service import FirstSearch
 from app.main import create_app
-
-
-@pytest.mark.parametrize(
-    "question,ids,papers,unknown",
-    [
-        (
-            "최근 2년 내 유명학회에 1저자로 논문을 낸 교수",
-            {"1", "2", "3", "6"},
-            {"1", "2", "5", "10"},
-            {"4", "5"},
-        ),
-        (
-            "최근 2년 내 유명학회 1저자 논문이 2편 이상인 교수",
-            {"3"},
-            {"2", "10"},
-            set(),
-        ),
-        (
-            "로봇 분야에서 최근 3년 내 유명학회에 1저자로 논문을 낸 교수",
-            {"2", "4"},
-            {"3", "5"},
-            set(),
-        ),
-        (
-            "데이터베이스 분야에서 최근 2년 내 유명학회에 1저자로 논문을 낸 교수",
-            set(),
-            set(),
-            set(),
-        ),
-    ],
-)
-def test_c_fixtures(question, ids, papers, unknown):
-    criteria = Criteria.model_validate(MockAI().extract(question, date(2026, 12, 31)))
-    matches = MockSearch().search(criteria)
-    assert {r.application_id for r in matches.items} == {"a" + i for i in ids}
-    assert {
-        e.id for r in matches.items for e in r.evidence if e.type == "paper"
-    } == papers
-    assert {u.application_id for u in matches.unverifiable} == {
-        "a" + i for i in unknown
-    }
 
 
 def login(client, name):
@@ -94,7 +53,8 @@ def test_workflow_and_replay(chat, database):
     c, path, _ = chat
     criteria = path + "/criteria"
     assert c.get(criteria).json() == {"draft": None, "confirmed": None}
-    first = send(c, path + "/messages", QUESTION, "message")
+    initial = {**QUESTION, "as_of": "2026-11-01"}
+    first = send(c, path + "/messages", initial, "message")
     assert first.status_code == 201
     draft = first.json()["draft"]
     assert draft == c.get(criteria).json()["draft"]
@@ -106,7 +66,7 @@ def test_workflow_and_replay(chat, database):
     sel = {"draft_id": draft["draft_id"], "revision": 1}
     edit = {
         **sel,
-        "as_of": "2026-11-01",
+        "as_of": "2026-12-31",
         "preferred": [
             {
                 "id": "p",
@@ -122,7 +82,7 @@ def test_workflow_and_replay(chat, database):
     assert send(c, criteria, edit, "update", "PATCH").json() == modified.json()
     assert (
         send(
-            c, criteria, {**edit, "as_of": "2026-12-31"}, "update", "PATCH"
+            c, criteria, {**edit, "as_of": "2026-11-01"}, "update", "PATCH"
         ).status_code
         == 409
     )
@@ -131,16 +91,16 @@ def test_workflow_and_replay(chat, database):
     confirm = send(c, criteria + "/confirm", sel, "confirm")
     assert confirm.json()["criteria_version"] == 1
     assert send(c, criteria + "/confirm", sel, "confirm").json() == confirm.json()
-    assert c.get(criteria).json()["confirmed"]["as_of"] == "2026-11-01"
-    assert send(c, path + "/messages", QUESTION, "message").json() == first.json()
+    assert c.get(criteria).json()["confirmed"]["as_of"] == "2026-12-31"
+    assert send(c, path + "/messages", initial, "message").json() == first.json()
     assert c.get(criteria).json()["draft"] is None
     saved = send(c, path + "/search", SEARCH, "run")
     assert saved.status_code == 201
     result = saved.json()
     assert (
-        result["total"] == 3 and result["source"] == "mock" and result["label"] == "R1"
+        result["total"] == 6 and result["source"] == "mock" and result["label"] == "R1"
     )
-    assert [row["application_id"] for row in result["items"]] == ["a1", "a5"]
+    assert [row["application_id"] for row in result["items"]] == ["A01", "A03"]
     assert result["items"][0]["matched_preferred"] == ["p"]
     assert result["items"][0]["evidence"]
     assert send(c, path + "/search", SEARCH, "run").json() == result
@@ -152,8 +112,13 @@ def test_workflow_and_replay(chat, database):
     assert c.get(path).json()["active_result_id"] == rid
     url = f"{path}/results/{rid}"
     page = c.get(url, params={"cursor": result["next_cursor"]}).json()
-    assert page["total"] == 3 and page["next_cursor"] is None
-    assert [row["application_id"] for row in page["items"]] == ["a7"]
+    assert page["total"] == 6 and page["next_cursor"] is None
+    assert [row["application_id"] for row in page["items"]] == [
+        "A05",
+        "A06",
+        "A07",
+        "A10",
+    ]
     assert c.get(url, params={"cursor": "wrong"}).status_code == 422
     create_user("bob", "Bob", "test-only")
     login(c, "bob")
@@ -275,12 +240,16 @@ def test_nested_alternatives_and_missing_dates():
     )
     criteria = Criteria.model_validate(MockAI().extract(question, date(2026, 12, 31)))
     results = MockSearch().search(criteria)
-    assert [r.application_id for r in results.items] == ["a1", "a2"]
-    assert {u.application_id for u in results.unverifiable} == {"a4", "a5"}
-    earlier = MockSearch().search(
-        criteria.model_copy(update={"as_of": date(2023, 12, 31)})
-    )
-    assert {u.application_id for u in earlier.unverifiable} == {"a5"}
+    assert [r.application_id for r in results.items] == [
+        "A01",
+        "A02",
+        "A03",
+        "A06",
+        "A09",
+    ]
+    assert {u.application_id for u in results.unverifiable} == {"A04", "A05", "A10"}
+    with pytest.raises(UnsupportedExample):
+        MockSearch().search(criteria.model_copy(update={"as_of": date(2023, 12, 31)}))
 
 
 def test_replace_required_and_cancel_next_draft(chat):
@@ -308,7 +277,8 @@ def test_replace_required_and_cancel_next_draft(chat):
     assert updated["unverifiable"][0]["criterion_id"] == "k2"
     assert send(c, url + "/confirm", {**sel, "revision": 2}).status_code == 200
     result = send(c, path + "/search", SEARCH).json()
-    assert [r["application_id"] for r in result["items"]] == ["a2", "a4"]
+    assert [r["application_id"] for r in result["items"]] == ["A02", "A04"]
+    assert result["total"] == 3
     assert result["unverifiable"] == updated["unverifiable"]
     confirmed = c.get(url).json()["confirmed"]
     assert send(c, url + "/cancel", propose(c, path)).status_code == 204
@@ -386,3 +356,28 @@ def test_legacy_mock_pages_and_replays_are_redacted(chat, database):
         )
         assert response.json()["items"][0]["application_id"].startswith("legacy-mock-")
         assert response.json()["unverifiable"][0]["application_id"] == "legacy-mock-9"
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        (
+            "컴퓨터공학 박사이면서 최근 2년 내 유명학회에 1저자로 논문을 낸 지원자",
+            {
+                "A01": ["R01", "E01"],
+                "A03": ["R04", "R05", "E03"],
+                "A09": ["R14", "E07"],
+            },
+        ),
+        ("산업체 경력이 5년 이상인 지원자", {"A01": ["C01"], "A08": ["C08", "C09"]}),
+    ],
+)
+def test_fixture_round_trip(chat, question, expected):
+    c, path, _ = chat
+    selection = propose(c, path, {**QUESTION, "content": question})
+    assert send(c, path + "/criteria/confirm", selection).status_code == 200
+    result = send(c, path + "/search", {**SEARCH, "limit": 10}).json()
+    saved = c.get(path + "/results/" + result["result_id"]).json()
+    assert {
+        r["application_id"]: [e["id"] for e in r["evidence"]] for r in saved["items"]
+    } == expected

@@ -9,13 +9,12 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from psycopg.rows import dict_row
 
-from conftest import DB_DIR
-
-CASES = json.loads((DB_DIR / "expected.json").read_text(encoding="utf-8"))
+CASES = json.loads((Path(__file__).parent / "db" / "expected.json").read_text(encoding="utf-8"))
 
 
 def all_of(*values):

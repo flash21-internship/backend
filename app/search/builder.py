@@ -34,13 +34,11 @@ def _dates(table: str, column: str) -> str:
 
 # 지원자의 논문별 판정 재료. 기간은 조건마다 달라 아래 PAPER_COUNT에서 비교한다.
 FIRST_AUTHOR_PAPERS = f"""
-top_papers AS (
-  SELECT a.apply_no, a.id, a.title,
+first_author_papers AS (
+  SELECT a.apply_no, a.id, a.title, a.kind_code, a.venue,
          coalesce(lower(nullif(trim(a.doi), '')), a.id) AS paper_key,
          kind.label = '논문'
-           AND author.label IN ('1저자', '공동1저자')
-           AND CASE WHEN trim(a.venue) <> ''
-                    THEN lower(trim(a.venue)) IN (SELECT t.alias FROM top_venues AS t) END AS qualifies,
+           AND author.label IN ('1저자', '공동1저자') AS first_author,
          d.first_day, d.last_day
   FROM achievements AS a
   LEFT JOIN code_labels AS kind ON kind.kind = 'achievement' AND kind.code = a.kind_code
@@ -67,11 +65,11 @@ PAPER_COUNT = """
            (array_agg(j.title ORDER BY j.id) FILTER (WHERE j.ok))[1] AS title
     FROM (
       SELECT t.apply_no, t.paper_key, t.id, t.title,
-             t.qualifies AND CASE
+             t.first_author AND ({publication}) AND CASE
                WHEN t.first_day >= period.since AND t.last_day <= period.until THEN true
                WHEN t.last_day < period.since OR t.first_day > period.until THEN false
              END AS ok
-      FROM top_papers AS t
+      FROM first_author_papers AS t
       CROSS JOIN (
         SELECT (%(as_of)s::date - make_interval(years => %({years})s))::date AS since,
                %(as_of)s::date AS until
@@ -132,7 +130,17 @@ CAREER = f"""
   GROUP BY k.apply_no
 )"""
 
-COUNTED = {"top_first_author_count": PAPER_COUNT, "degree": DEGREE, "career": CAREER}
+# 학회명과 학술지 등재 분류는 서로 독립적인 기준이다.
+PAPER_FILTERS = {
+    "top_first_author_count": """CASE WHEN trim(t.venue) <> ''
+        THEN lower(trim(t.venue)) IN (SELECT alias FROM top_venues) END""",
+    "scie_first_author_count": "t.kind_code = 'SCIE'",
+}
+COUNTED = {
+    **{key: PAPER_COUNT.replace("{publication}", expr) for key, expr in PAPER_FILTERS.items()},
+    "degree": DEGREE,
+    "career": CAREER,
+}
 
 
 def build(criteria: Criteria) -> tuple[str, dict]:
@@ -173,7 +181,7 @@ def build(criteria: Criteria) -> tuple[str, dict]:
             verdict = "NULL::boolean"
         verdicts.append(f"{verdict} AS rule_{n}")
 
-    if any(rule.field == "top_first_author_count" for rule in all_rules(criteria)):
+    if any(rule.field in PAPER_FILTERS for rule in all_rules(criteria)):
         ctes.insert(0, FIRST_AUTHOR_PAPERS)
     with_clause = "WITH " + ",".join(ctes) if ctes else ""
     required = _combine(criteria.required, names)

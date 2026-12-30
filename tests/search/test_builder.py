@@ -50,7 +50,10 @@ def test_expected_answers(db, case):
     tables = {}
     if want["paper"]:
         tables[len(items)] = "achievements"
-        items.append(paper("p", want["paper"]["years"], want["paper"]["min_count"]))
+        rule = paper("p", want["paper"]["years"], want["paper"]["min_count"])
+        if want["paper"].get("journal_index") == "SCIE":
+            rule["field"] = "scie_first_author_count"
+        items.append(rule)
     if want["degree"]:
         tables[len(items)] = "degrees"
         items.append(degree("d", **want["degree"]))
@@ -140,3 +143,15 @@ def test_career_periods(db, periods, verdict):
         )
     rows = run(db, criteria(field("f", "인공지능"), preferred=[career("c")]))
     assert next(r["rule_1"] for r in rows if r["apply_no"] == "A01") is verdict
+
+
+def test_scie_is_independent_of_venue_and_other_indexes(db):
+    scie = {**paper("index"), "field": "scie_first_author_count"}
+    db.execute("UPDATE achievements SET venue = NULL WHERE id = 'J01'")
+    db.execute("INSERT INTO code_labels VALUES ('achievement', 'SSCI', '논문')")
+    db.execute("UPDATE achievements SET kind_code = 'SSCI' WHERE id = 'R01'")
+    rows = run(db, criteria(scie, preferred=[paper("venue")]))
+    first = next(row for row in rows if row["apply_no"] == "A01")
+    assert [e["id"] for e in first["found_0"]] == ["J01"]
+    assert [e["id"] for e in first["found_1"]] == ["R01"]
+    assert split(run(db, criteria({**scie, "value": 2})))[0] == ["A03"]

@@ -2,7 +2,7 @@
 
 INSERT INTO code_labels (kind, code, label) VALUES
   ('field', 'F1', '인공지능'), ('field', 'F2', '로봇'), ('field', 'F3', '데이터베이스'),
-  ('achievement', 'K1', '논문'), ('achievement', 'K2', '특허'),
+  ('achievement', 'K1', '논문'), ('achievement', 'SCIE', '논문'), ('achievement', 'K2', '특허'),
   ('author', 'W1', '1저자'), ('author', 'W2', '공동1저자'), ('author', 'W3', '공동저자'),
   ('level', 'L1', '학사'), ('level', 'L2', '석사'), ('level', 'L3', '박사'),
   ('workplace', 'P1', '대학'), ('workplace', 'P2', '산업체');
@@ -40,6 +40,16 @@ INSERT INTO achievements (id, apply_no, kind_code, title, venue, author_code, pu
   ('R15', 'A10', 'K1', '가상 논문 11', 'ICRA', 'W1', '2024', NULL),                      -- 연도만 있어 경계에 걸림
   ('R16', 'A10', 'K1', '가상 논문 12', 'CVPR', 'W1', '20251340', NULL),                  -- 잘못된 날짜
   ('R17', 'A10', 'K1', '가상 논문 13', 'ICRA', 'W9', '2025-03-01', NULL);                -- 코드표에 없는 코드
+
+-- SCIE 시연용 가상 학술지 논문. 기존 학회 별칭과 겹치지 않는다.
+INSERT INTO achievements (id, apply_no, kind_code, title, venue, author_code, published_at, doi) VALUES
+  ('J01', 'A01', 'SCIE', '가상 학술지 논문 1', '가상 학술지', 'W1', '2025-12-01', '10.0000/demo.1'),
+  ('J02', 'A02', 'SCIE', '가상 학술지 논문 2', '가상 학술지', 'W2', '2025-03-05', '10.0000/demo.2'),
+  ('J03', 'A03', 'SCIE', '가상 학술지 논문 3', '가상 학술지', 'W1', '2024-12-31', '10.0000/demo.3'),
+  ('J04', 'A03', 'SCIE', '가상 학술지 논문 4', '가상 학술지', 'W1', '2026-06-15', NULL),
+  ('J05', 'A05', 'SCIE', '가상 학술지 논문 5', '가상 학술지', 'W1', NULL, NULL),
+  ('J06', 'A02', 'SCIE', '가상 학술지 논문 2', '가상 학술지', 'W2', '2025-03-05', '10.0000/DEMO.2'),
+  ('J07', 'A08', 'SCIE', '가상 학술지 논문 7', '가상 학술지', 'W3', '2025-03-05', NULL);
 
 INSERT INTO degrees (id, apply_no, level_code, university, major, acquired_at) VALUES
   ('E01', 'A01', 'L3', '가상대학교', '컴퓨터공학', '2020-02-20'),

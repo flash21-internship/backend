@@ -45,6 +45,7 @@ class Rule(Contract):
     field: Literal[
         "research_field",
         "top_first_author_count",
+        "scie_first_author_count",
         "sci_paper_count",
         "degree",
         "career",
@@ -66,7 +67,8 @@ class Rule(Contract):
             valid = (
                 self.operator == "gte"
                 and isinstance(self.value, int)
-                and (self.years is not None) == (self.field == "top_first_author_count")
+                and (self.years is not None)
+                == (self.field in {"top_first_author_count", "scie_first_author_count"})
             )
         if not valid:
             raise ValueError("Invalid field, operator, value or period")

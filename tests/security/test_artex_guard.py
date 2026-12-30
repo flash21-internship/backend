@@ -11,6 +11,7 @@ from app.security.artex_guard import (
     escape_like,
     has_artex_marker,
     has_hpp_duplicate_keys,
+    has_query_traversal_probe,
     has_request_smuggling_headers,
     has_traversal_probe,
     is_artex_user_agent,
@@ -44,6 +45,20 @@ def test_traversal_and_marker_detection():
     assert has_artex_marker("/api/test?x=artex_test_1")
     assert has_artex_marker("/nemesiis-loader")
     assert not has_artex_marker("/api/health")
+
+    # Query traversal check blocks real traversal while allowing benign encoded slashes/dots
+    assert has_query_traversal_probe("p=..%252fetc/passwd")
+    assert has_query_traversal_probe("p=../../etc/passwd")
+    assert not has_query_traversal_probe("q=AI%2FML")
+    assert not has_query_traversal_probe("q=a..b")
+    assert not has_query_traversal_probe("q=C%2FC%2B%2B")
+
+
+def test_percent_encoded_decoy_paths_detected():
+    guard = ArtexGuard()
+    for encoded in ("/.%65nv", "/%77p-login.php", "/.%2565nv", "//wp-admin"):
+        assert guard.is_decoy_path(encoded)
+    assert not guard.is_decoy_path("/api/health")
 
 
 def test_content_length_and_content_type_validation():
@@ -110,28 +125,33 @@ def test_query_and_search_helpers():
     assert not requires_no_store("/api/health")
 
 
-def test_guard_404_burst_ua_rotation_sse_self_block_and_sqlite_persistence(tmp_path):
+def test_guard_404_burst_ttl_expiry_ua_rotation_sse_self_block_and_sqlite_persistence(
+    tmp_path,
+):
     now = [100.0]
+    wall = [1_700_000_000.0]
     db_file = tmp_path / "artex_ops.db"
     guard = ArtexGuard(
         probe_burst_limit=3,
+        ban_retry_after_sec=3600,
         max_distinct_uas_per_ip=4,
         max_sse_per_ip=2,
         max_blocked_ips=5,
         db_path=db_file,
         clock=lambda: now[0],
+        wall_clock=lambda: wall[0],
     )
 
     # Admin self-block is prevented
     assert not guard.block_ip("198.51.100.1", "manual", actor_ip="::ffff:198.51.100.1")
 
-    # 404 sliding-window burst triggers auto-block
+    # 404 sliding-window burst triggers auto-block with real TTL
     assert not guard.record_probe_hit("203.0.113.10", "/a")
     assert not guard.record_probe_hit("203.0.113.10", "/b")
     assert guard.record_probe_hit("203.0.113.10", "/c")
     assert guard.is_blocked("::ffff:203.0.113.10")
 
-    # UA rotation burst triggers 429 + block
+    # UA rotation burst throttles with 429 WITHOUT permanently banning IP by default
     for i in range(3):
         dec = guard.inspect_request(
             client_ip="203.0.113.20",
@@ -147,6 +167,7 @@ def test_guard_404_burst_ua_rotation_sse_self_block_and_sqlite_persistence(tmp_p
     assert not dec.allowed
     assert dec.status_code == 429
     assert ("Retry-After", "3600") in dec.headers
+    assert not guard.is_blocked("203.0.113.20")
 
     # SSE stream slot cap
     assert guard.acquire_stream_slot("203.0.113.30")
@@ -155,11 +176,24 @@ def test_guard_404_burst_ua_rotation_sse_self_block_and_sqlite_persistence(tmp_p
     guard.release_stream_slot("203.0.113.30")
     assert guard.acquire_stream_slot("203.0.113.30")
 
-    # Persistence across restart
-    reloaded = ArtexGuard(db_path=db_file)
+    # Persistence across restart preserves active bans
+    reloaded = ArtexGuard(
+        db_path=db_file, clock=lambda: now[0], wall_clock=lambda: wall[0]
+    )
     assert reloaded.is_blocked("203.0.113.10")
-    assert reloaded.is_blocked("203.0.113.20")
-    assert len(reloaded.audit_snapshot()) >= 2
+    assert not reloaded.is_blocked("203.0.113.20")
+    assert len(reloaded.audit_snapshot()) >= 1
+
+    # Advancing clock past ban_retry_after_sec expires in-memory and SQLite bans
+    now[0] += 3600.0
+    wall[0] += 3600.0
+    assert not guard.is_blocked("203.0.113.10")
+    assert guard.blocked_snapshot() == []
+
+    reloaded_expired = ArtexGuard(
+        db_path=db_file, clock=lambda: now[0], wall_clock=lambda: wall[0]
+    )
+    assert not reloaded_expired.is_blocked("203.0.113.10")
 
 
 def test_idempotency_guard_ttl_and_retry():

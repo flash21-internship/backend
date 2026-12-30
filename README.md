@@ -201,3 +201,30 @@ PostgreSQL 모드에서는 세션과 로그인 제한이 여러 서버 인스턴
 검색 조건과 응답 계약은 `first_search/contracts.py`, 상태 변경은 `service.py`,
 저장 쿼리는 `repository.py`, 가상 데이터는 `mocks.py`에서 관리합니다.
 새 SQL은 `app/db/migrations.py`에 적용 순서대로 등록합니다.
+
+## ARTEX 보안 미들웨어 설정 (`ARTEX_*`)
+
+`app/security/`는 `ArtexGuardMiddleware`로 미끼 경로·경로 탐색·WAF 우회·스머글링·404 폭주·SSE 동시 연결을 방어합니다. 모든 환경 변수는 선택이며 기본값으로 동작합니다.
+
+| 환경 변수 | 기본값 | 설명 |
+|---|---|---|
+| `ARTEX_TRUST_PROXY` | `0` | 리버스 프록시(Nginx 등) 뒤 운영 시 반드시 `1`로 설정. `0`인 상태에서 `X-Forwarded-For`가 수신되면 경고 로그를 남기고 TCP peer IP를 사용합니다. |
+| `ARTEX_TRUSTED_PROXY_HOPS` | `1` | `ARTEX_TRUST_PROXY=1`일 때 `X-Forwarded-For` 오른쪽에서 신뢰할 프록시 홉 수 (Nginx 단독 `1`, Cloudflare+Nginx `2`). |
+| `ARTEX_ALLOWED_HOSTS` | *(미설정)* | 허용할 `Host` 헤더 쉼표 구분 목록 (운영 시 설정 권장, 불일치 시 `421`). |
+| `ARTEX_BAN_RETRY_AFTER_SEC` | `3600` | IP 자동 차단 TTL(초) 및 `Retry-After` 응답 값. TTL 만료 시 자동 해제됩니다. |
+| `ARTEX_PROBE_WINDOW_SEC` | `30.0` | 404/프로브 폭주 집계 슬라이딩 윈도우(초). |
+| `ARTEX_PROBE_BURST_LIMIT` | `15` | 윈도우 내 404/프로브 임계치 초과 시 IP 자동 차단. |
+| `ARTEX_API_RATE_WINDOW_SEC` | `60.0` | `/api/*` 레이트 리밋 윈도우(초). |
+| `ARTEX_API_RATE_LIMIT` | `120` | 윈도우 내 IP당 `/api/*` 허용 요청 수. |
+| `ARTEX_MAX_DISTINCT_UAS_PER_IP` | `0` | IP당 서로 다른 User-Agent 순환 제한(`0`이면 비활성, 양수 설정 시 초과 요청을 `429`로 스로틀링). |
+| `ARTEX_UA_WINDOW_SEC` | `300.0` | User-Agent 순환 집계 윈도우(초). |
+| `ARTEX_UA_ROTATION_BAN` | `0` | `1`일 때만 UA 순환 초과 시 IP 차단(기본 `0`: 공유 NAT 오탐 방지를 위해 `429` 스로틀링만 적용). |
+| `ARTEX_MAX_SSE_PER_IP` | `10` | `/events`, `/api/events` IP당 최대 동시 스트림 수(초과 시 `503`). |
+| `ARTEX_BLOCK_HPP` | `1` | 중복 쿼리 파라미터 키(HPP) 차단(`400`). |
+| `ARTEX_EXEMPT_LOOPBACK` | `1` | 루프백(`127.0.0.1`, `::1`) 예외 처리 여부. |
+| `ARTEX_MAX_BODY_BYTES` | `65536` | 일반 요청 최대 바디 크기(바이트, 청크 전송 포함 `413`). |
+| `ARTEX_UPLOAD_MAX_BODY_BYTES` | `20971520` | `/api/documents` 업로드 경로 최대 바디 크기(20MB). |
+| `ARTEX_GUARD_DB_PATH` | *(미설정)* | 차단 IP·감사 로그를 영속 저장할 쓰기 가능한 SQLite 경로(미설정 시 메모리 전용). |
+| `ARTEX_DISABLE_DOCS` | `0` | `1` 설정 시 `/api/docs` 및 `/api/openapi.json` 비활성화(운영 권장). |
+
+> **프록시 배포 주의**: `frontend`(Nginx) → `backend`(FastAPI) 구성에서 `ARTEX_TRUST_PROXY=0`으로 두면, Nginx가 루프백일 때 가드가 모든 실사용자를 예외 처리하거나 Docker 브리지 IP 하나로 묶어 전체 사용자가 로그인·요청 제한을 공유하게 됩니다. 프록시 뒤에서는 `ARTEX_TRUST_PROXY=1`과 `ARTEX_TRUSTED_PROXY_HOPS`를 반드시 설정하세요.

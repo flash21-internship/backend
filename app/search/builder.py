@@ -228,6 +228,13 @@ def build(criteria: Criteria) -> tuple[str, dict]:
             for key, value in values.items():
                 params[f"{key}_{n}"] = value
                 cte = cte.replace(f"{{{key}}}", f"{key}_{n}")
+            if rule.field == "career":
+                end = (
+                    f"CASE WHEN nullif(trim(c.ended_at), '') IS NULL "
+                    f"THEN CASE WHEN %(ongoing_{n})s THEN %(as_of)s::date ELSE NULL END "
+                    "ELSE e.last_day END"
+                )
+                cte = cte.replace("{end}", end)
             ctes.append(cte)
             joins.append(f"LEFT JOIN count_{n} ON count_{n}.apply_no = p.apply_no")
             columns += [f"count_{n}.found AS found_{n}", f"count_{n}.missing AS missing_{n}"]

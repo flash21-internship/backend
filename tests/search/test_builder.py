@@ -120,6 +120,13 @@ def test_leap_day_reference_date(db):
     assert isinstance(run(db, criteria(paper("p", 1), as_of=date(2024, 2, 29).isoformat())), list)
 
 
+def test_career_sql_resolves_end_placeholder():
+    sql, params = build(criteria(career("c")))
+    assert "{end}" not in sql
+    assert "ongoing_0" in params
+    assert params["ongoing_0"] is False
+
+
 @pytest.mark.parametrize(
     "periods,verdict",
     [

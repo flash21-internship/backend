@@ -36,9 +36,8 @@ top_papers AS (
     WHERE p.y > 0
       AND coalesce(p.m, 1) BETWEEN 1 AND 12
       AND coalesce(p.d, 1) BETWEEN 1 AND CASE
-        WHEN p.m IN (4, 6, 9, 11) THEN 30
-        WHEN p.m = 2 AND (mod(p.y, 4) = 0 AND mod(p.y, 100) <> 0 OR mod(p.y, 400) = 0) THEN 29
-        WHEN p.m = 2 THEN 28
+        WHEN p.y > 0 AND p.m BETWEEN 1 AND 12
+        THEN extract(day FROM (make_date(p.y, p.m, 1) + make_interval(months => 1))::date - 1)
         ELSE 31 END
   ) AS d ON d.id = a.id
 )"""

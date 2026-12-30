@@ -1,58 +1,153 @@
+"""손으로 정한 정답(expected.json)이 가상 데이터와 맞는지 확인한다.
+
+앱의 SQL 조립 코드(C-03)와 같은 실수를 하지 않도록 판정을 파이썬으로 따로 구현했다.
+판정값은 True(충족), False(미충족), None(확인 불가)이다.
+"""
+
+import calendar
 import json
+import re
+from collections import defaultdict
+from datetime import date, timedelta
 
 import pytest
+from psycopg.rows import dict_row
 
 from conftest import DB_DIR
 
 CASES = json.loads((DB_DIR / "expected.json").read_text(encoding="utf-8"))
 
-# 손으로 정한 정답을 대조하는 기준 SQL. 앱의 SQL 조립 코드(C-03)와 공유하지 않는다.
-# 조건마다 참, 거짓, NULL(확인 불가)을 구분하고 같은 DOI는 한 편으로 센다.
-REFERENCE_SQL = """
-WITH judged AS (
-  SELECT a.professor_id,
-         coalesce(lower(pa.doi), 'id:' || pa.id) AS paper_key,
-         min(pa.id) AS paper_id,
-         bool_or(v.is_top
-           AND (a.author_order = 1 OR a.is_co_first)
-           AND pa.published_at BETWEEN %(ref)s::date - make_interval(years => %(years)s)
-                                   AND %(ref)s::date) AS ok
-  FROM authorships a
-  JOIN professors p ON p.id = a.professor_id
-  JOIN papers pa ON pa.id = a.paper_id
-  LEFT JOIN venues v ON v.id = pa.venue_id
-  WHERE %(field)s::text IS NULL OR p.field = %(field)s
-  GROUP BY 1, 2
-)
-SELECT professor_id,
-       count(*) FILTER (WHERE ok) AS confirmed,
-       count(*) FILTER (WHERE ok IS NULL) AS unknown,
-       array_agg(paper_id) FILTER (WHERE ok) AS paper_ids
-FROM judged GROUP BY professor_id
-"""
+
+def all_of(*values):
+    if False in values:
+        return False
+    return None if None in values else True
+
+
+def reach(confirmed, unknown, need):
+    if confirmed >= need:
+        return True
+    return None if confirmed + unknown >= need else False
+
+
+def one_of(value, wanted):
+    return None if value is None else value in wanted
+
+
+def span(text):
+    """날짜 문자열이 뜻하는 기간. '2024'는 1월 1일부터 12월 31일까지다."""
+    match = re.fullmatch(r"(\d{4})(?:[-.]?(\d{2})(?:[-.]?(\d{2}))?)?", text or "")
+    if not match:
+        return None
+    year, month, day = (int(part) if part else None for part in match.groups())
+    try:
+        last = day or calendar.monthrange(year, month or 12)[1]
+        return date(year, month or 1, day or 1), date(year, month or 12, last)
+    except ValueError:
+        return None
+
+
+def within(text, start, end):
+    period = span(text)
+    if period is None:
+        return None
+    if start <= period[0] and period[1] <= end:
+        return True
+    return False if period[1] < start or period[0] > end else None
+
+
+def judge_paper(rows, want, ref, labels, top_venues):
+    assert want["first_author"] and want["top_venue"]
+    start = ref.replace(year=ref.year - want["years"])
+    papers = defaultdict(list)
+    for row in rows:
+        ok = all_of(
+            one_of(labels.get(("achievement", row["kind_code"])), {"논문"}),
+            one_of(labels.get(("author", row["author_code"])), {"1저자", "공동1저자"}),
+            one_of(row["venue"] and row["venue"].lower(), top_venues),
+            within(row["published_at"], start, ref),
+        )
+        papers[(row["doi"] or row["id"]).lower()].append((ok, row["id"]))
+    confirmed = [min(i for ok, i in group if ok) for group in papers.values() if any(ok for ok, _ in group)]
+    unknown = sum(not any(ok for ok, _ in group) and None in [ok for ok, _ in group] for group in papers.values())
+    return reach(len(confirmed), unknown, want["min_count"]), confirmed
+
+
+def judge_degree(rows, want, ref, labels, _):
+    results = [
+        (
+            all_of(
+                one_of(labels.get(("level", row["level_code"])), {want["level"]}),
+                one_of(row["major"], {want["major"]}),
+                within(row["acquired_at"], date.min, ref),
+            ),
+            row["id"],
+        )
+        for row in rows
+    ]
+    confirmed = [i for ok, i in results if ok]
+    return reach(len(confirmed), sum(ok is None for ok, _ in results), 1), confirmed
+
+
+def judge_career(rows, want, ref, labels, _):
+    days, confirmed, unknown = set(), [], False
+    for row in rows:
+        workplace = one_of(labels.get(("workplace", row["workplace_code"])), {want["workplace"]})
+        start, end = span(row["started_at"]), span(row["ended_at"])
+        if workplace is False:
+            continue
+        if workplace is None or start is None or end is None:
+            unknown = True
+            continue
+        length = (min(end[1], ref) - start[0]).days + 1
+        days |= {start[0] + timedelta(n) for n in range(length)}  # 겹치는 날은 한 번만 센다.
+        confirmed.append(row["id"])
+    if len(days) >= want["min_years"] * 365:
+        return True, confirmed
+    return (None if unknown else False), confirmed
+
+
+JUDGES = {
+    "paper": ("achievements", judge_paper),
+    "degree": ("degrees", judge_degree),
+    "career": ("careers", judge_career),
+}
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
 def test_expected_answers(db, case):
-    paper = case["criteria"]["paper"]
-    # 기준 SQL은 아래 두 조건이 켜진 질문만 다룬다.
-    assert paper["first_author"] and paper["top_venue"]
-    rows = db.execute(
-        REFERENCE_SQL,
-        {"ref": case["reference_date"], "years": paper["years"], "field": case["criteria"]["field"]},
-    ).fetchall()
+    cur = db.cursor(row_factory=dict_row)
+    labels = {(r["kind"], r["code"]): r["label"] for r in cur.execute("SELECT * FROM code_labels")}
+    top_venues = {r["alias"] for r in cur.execute("SELECT alias FROM top_venues")}
+    ref = date.fromisoformat(case["reference_date"])
+    criteria = case["criteria"]
 
-    need = paper["min_count"]
-    matched = [row for row in rows if row[1] >= need]
-    assert sorted(row[0] for row in matched) == case["professor_ids"]
-    assert sorted({pid for row in matched for pid in row[3]}) == case["paper_ids"]
-    assert sorted(row[0] for row in rows if row[1] < need <= row[1] + row[2]) == case["unknown_professor_ids"]
+    matched, unknown, evidence = [], [], defaultdict(list)
+    for person in cur.execute("SELECT * FROM applicants ORDER BY apply_no").fetchall():
+        field = criteria["field"]
+        verdicts = [field is None or one_of(labels.get(("field", person["field_code"])), {field})]
+        found = {}
+        for key, (table, judge) in JUDGES.items():
+            if criteria[key]:
+                rows = cur.execute(f"SELECT * FROM {table} WHERE apply_no = %s", [person["apply_no"]]).fetchall()
+                verdict, found[table] = judge(rows, criteria[key], ref, labels, top_venues)
+                verdicts.append(verdict)
+        verdict = all_of(*verdicts)
+        if verdict:
+            matched.append(person["apply_no"])
+            for table, ids in found.items():
+                evidence[table] += ids
+        elif verdict is None:
+            unknown.append(person["apply_no"])
+
+    assert matched == case["apply_nos"]
+    assert unknown == case["unknown_apply_nos"]
+    assert {table: sorted(ids) for table, ids in evidence.items()} == case["evidence"]
 
 
-def test_same_name_is_two_people(db):
-    rows = db.execute("SELECT id, orcid FROM professors WHERE name = '김민준' ORDER BY id").fetchall()
-    assert [row[0] for row in rows] == [1, 2]
-    assert rows[0][1] != rows[1][1]
+def test_same_name_is_two_applications(db):
+    rows = db.execute("SELECT apply_no FROM applicants WHERE name = '김민준' ORDER BY 1").fetchall()
+    assert [row[0] for row in rows] == ["A01", "A02"]
 
 
 def test_pgvector_is_available(db):

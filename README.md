@@ -29,8 +29,16 @@ psql -d app -c "CREATE EXTENSION vector;"
 psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -f db/schema.sql -f db/seed.sql
 ```
 
-- `db/expected.json`: 예시 질문의 조건 JSON과 정답 교수·논문 ID, 확인 불가 교수 ID
+- `db/expected.json`: 예시 질문의 조건 JSON과 정답 지원 번호, 근거 ID, 확인 불가 지원 번호
 - `python -m pytest`: 임시 스키마에서 실행하고 되돌리므로 위에서 넣은 데이터는 바뀌지 않습니다.
+
+## 회사 DB 접속
+
+각자 PC에서 회사 DB에 직접 접속합니다. 접속 정보는 GitHub이 아닌 곳에서 전달받아 자신의 `.env`에 `SOURCE_DB_*`로 적습니다.
+
+- 접속 정보, 실제 테이블명·컬럼명, 지원자 데이터는 **커밋, PR, 이슈에 적지 않습니다.**
+- 실제 구조가 필요한 파일은 Git에서 제외되는 `private/`에 둡니다.
+- 앱은 회사 DB에 읽기 전용으로 접속합니다. `/api/status`의 `source_db`로 연결을 확인합니다.
 
 ## 프로젝트 개요
 

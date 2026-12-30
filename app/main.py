@@ -4,6 +4,8 @@ import httpx
 import psycopg
 from fastapi import FastAPI
 
+from app import source_db
+
 app = FastAPI(title="backend", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
@@ -14,7 +16,7 @@ def health():
 
 @app.get("/api/status")
 def status():
-    return {"db": db_ok(), "ai": ai_ok()}
+    return {"db": db_ok(), "source_db": source_db_ok(), "ai": ai_ok()}
 
 
 def db_ok() -> bool:
@@ -24,6 +26,15 @@ def db_ok() -> bool:
             conn.execute("SELECT 1")
         return True
     except psycopg.Error:
+        return False
+
+
+def source_db_ok() -> bool:
+    try:
+        with source_db.connect() as conn:
+            conn.execute("SELECT 1")
+        return True
+    except (RuntimeError, psycopg.Error):  # RuntimeError: .env에 접속 정보가 없음
         return False
 
 

@@ -2,10 +2,10 @@
 
 from uuid import uuid4
 
-from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from app.conversations import repository as db
+from app.first_search import repository as store
 from app.first_search.contracts import (
     Confirmed,
     Criteria,
@@ -39,13 +39,6 @@ class Unverifiable(Exception):
     pass
 
 
-def save_draft(conn, cid, draft):
-    conn.execute(
-        "UPDATE app.conversations SET draft=%s WHERE id=%s",
-        (Jsonb(draft) if draft else None, cid),
-    )
-
-
 class FirstSearch:
     def __init__(self, ai: Extractor, search: SearchService):
         self.ai = ai
@@ -69,15 +62,9 @@ class FirstSearch:
             revision=1,
             unverifiable=self.search.unavailable(criteria),
         ).model_dump(mode="json")
-        save_draft(conn, cid, draft)
-        row = conn.execute(
-            """
-            INSERT INTO app.messages(conversation_id,role,content,request_key,as_of,draft)
-            VALUES (%s,'assistant','검색 조건을 확인해 주세요.',%s,%s,%s) RETURNING id
-        """,
-            (cid, key, criteria.as_of, Jsonb(draft)),
-        ).fetchone()
-        message.update(assistant_message_id=row["id"], draft=draft, intent="search")
+        store.save_draft(conn, cid, draft)
+        message_id = store.insert_assistant(conn, cid, key, criteria.as_of, draft)
+        message.update(assistant_message_id=message_id, draft=draft, intent="search")
 
     def execute(self, owner, cid, key, operation, body):
         if operation not in {"search", "edit", "cancel", "confirm"}:
@@ -86,13 +73,7 @@ class FirstSearch:
         with db.transaction() as conn:
             db.reserve(conn, f"{operation}:{owner}:{cid}", key)
             state = db.owned(conn, owner, cid, writing=True)
-            saved = conn.execute(
-                """
-                SELECT payload,response FROM app.criteria_requests
-                WHERE conversation_id=%s AND operation=%s AND request_key=%s
-            """,
-                (cid, operation, key),
-            ).fetchone()
+            saved = store.previous_request(conn, cid, operation, key)
             if saved:
                 if saved["payload"] != payload:
                     raise db.KeyConflict
@@ -101,19 +82,11 @@ class FirstSearch:
                 result = self.initial(conn, cid, state, body)
             else:
                 result = self.change(conn, cid, state, operation, body)
-            conn.execute(
-                """
-                INSERT INTO app.criteria_requests(conversation_id,operation,request_key,payload,response)
-                VALUES (%s,%s,%s,%s,%s)
-            """,
-                (cid, operation, key, Jsonb(payload), Jsonb(result)),
-            )
+            store.record_request(conn, cid, operation, key, payload, result)
             return result
 
     def change(self, conn, cid, state, operation, body):
-        current = conn.execute(
-            "SELECT draft FROM app.conversations WHERE id=%s", (cid,)
-        ).fetchone()["draft"]
+        current = store.draft(conn, cid)
         if (
             not current
             or current["draft_id"] != str(body.draft_id)
@@ -121,7 +94,7 @@ class FirstSearch:
         ):
             raise StaleVersion
         if operation == "cancel":
-            save_draft(conn, cid, None)
+            store.save_draft(conn, cid, None)
             return None
         data = {k: current[k] for k in Criteria.model_fields}
         data.update(
@@ -139,7 +112,7 @@ class FirstSearch:
                 revision=body.revision + 1,
                 unverifiable=missing,
             ).model_dump(mode="json")
-            save_draft(conn, cid, draft)
+            store.save_draft(conn, cid, draft)
             return draft
         required = {rule.id for rule in criteria.required.rules()}
         if any(item.criterion_id in required for item in missing):
@@ -148,14 +121,7 @@ class FirstSearch:
         confirmed = Confirmed(
             **criteria.model_dump(), criteria_version=version, unverifiable=missing
         )
-        conn.execute(
-            "INSERT INTO app.criteria_versions(conversation_id,version,criteria) VALUES (%s,%s,%s)",
-            (cid, version, Jsonb(confirmed.model_dump(mode="json"))),
-        )
-        conn.execute(
-            "UPDATE app.conversations SET draft=NULL,criteria_version=%s WHERE id=%s",
-            (version, cid),
-        )
+        store.confirm(conn, cid, version, confirmed)
         return dict(
             criteria_version=version,
             candidate_version=state["candidate_version"],
@@ -165,15 +131,9 @@ class FirstSearch:
     def initial(self, conn, cid, state, body):
         if body.criteria_version != state["criteria_version"]:
             raise StaleVersion
-        row = conn.execute(
-            "SELECT * FROM app.initial_results WHERE conversation_id=%s AND criteria_version=%s",
-            (cid, body.criteria_version),
-        ).fetchone()
+        row = store.existing_result(conn, cid, body.criteria_version)
         if not row:
-            saved = conn.execute(
-                "SELECT criteria FROM app.criteria_versions WHERE conversation_id=%s AND version=%s",
-                (cid, body.criteria_version),
-            ).fetchone()["criteria"]
+            saved = store.confirmed(conn, cid, body.criteria_version)
             criteria = Criteria.model_validate(
                 {k: saved[k] for k in Criteria.model_fields}
             )
@@ -182,52 +142,12 @@ class FirstSearch:
             except TimeoutError:
                 raise SearchTimeout from None
             version = (state["candidate_version"] or 0) + 1
-            row = conn.execute(
-                """
-                INSERT INTO app.initial_results(conversation_id,criteria_version,candidate_version,matches)
-                VALUES (%s,%s,%s,%s) RETURNING *
-            """,
-                (
-                    cid,
-                    body.criteria_version,
-                    version,
-                    Jsonb(matches.model_dump(mode="json")),
-                ),
-            ).fetchone()
-            conn.execute(
-                "UPDATE app.conversations SET active_result_id=%s,candidate_version=%s WHERE id=%s",
-                (row["id"], version, cid),
-            )
+            row = store.activate(conn, cid, body.criteria_version, version, matches)
         return page(row, None, body.limit)
 
 
-def read(owner, cid):
-    with db.transaction() as conn:
-        row = conn.execute(
-            """
-            SELECT c.draft,v.criteria AS confirmed FROM app.conversations c
-            LEFT JOIN app.criteria_versions v ON v.conversation_id=c.id AND v.version=c.criteria_version
-            WHERE c.id=%s AND c.user_id=%s
-        """,
-            (cid, owner),
-        ).fetchone()
-        if not row:
-            raise db.NotFound
-        return row
-
-
 def result(owner, cid, rid, cursor, limit):
-    with db.transaction() as conn:
-        row = conn.execute(
-            """
-            SELECT r.* FROM app.initial_results r JOIN app.conversations c ON r.conversation_id=c.id
-            WHERE r.id=%s AND c.id=%s AND c.user_id=%s
-        """,
-            (rid, cid, owner),
-        ).fetchone()
-        if not row:
-            raise db.NotFound
-        return page(row, cursor, limit)
+    return page(store.result(owner, cid, rid), cursor, limit)
 
 
 def page(row, cursor, limit):

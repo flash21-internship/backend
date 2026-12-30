@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query
 
 from app.api.dependencies.conversations import CSRF_DOC, Key, Limit, Owner, Services
 from app.api.errors import ErrorResponse
-from app.first_search import service as first_search
+from app.first_search import repository, service
 from app.first_search.contracts import (
     Confirmed,
     Contract,
@@ -50,7 +50,7 @@ class Result(Matches):
 
 @router.get("/criteria", response_model=Current, summary="조건 초안과 확정본 조회")
 def current(cid: UUID, user_id: Owner):
-    return first_search.read(user_id, cid)
+    return repository.read(user_id, cid)
 
 
 @router.patch(
@@ -96,4 +96,4 @@ def result(
     limit: Limit = 20,
     cursor: Annotated[str | None, Query(max_length=80)] = None,
 ):
-    return first_search.result(user_id, cid, rid, cursor, limit)
+    return service.result(user_id, cid, rid, cursor, limit)

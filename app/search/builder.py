@@ -180,6 +180,7 @@ def build(criteria: Criteria) -> tuple[str, dict]:
 
     결과 컬럼: apply_no, research_field, verdict, 그리고 rule_ids() 순서대로
     rule_N(판정)과 found_N(근거 논문, 학위, 경력. 연구 분야와 SCI 조건에는 없다).
+    논문 자격 조건에는 group_N(모집 분야의 계열. 모르면 NULL)도 있다.
     """
     params = {"as_of": criteria.as_of}
     ctes, joins, verdicts, columns = [], [], [], []
@@ -211,13 +212,19 @@ def build(criteria: Criteria) -> tuple[str, dict]:
             joins.append(
                 f"LEFT JOIN code_labels AS group_{n} ON group_{n}.kind = 'group' AND group_{n}.code = p.field_code"
             )
+            group = f"group_{n}.label"
+            for answer in set(rule.value.groups.values()):  # 되물어 받은 답이 코드표보다 우선한다.
+                key = f"{'humanities' if answer == '인문' else 'science'}_{n}"
+                params[key] = [name for name, chosen in rule.value.groups.items() if chosen == answer]
+                group = f"CASE WHEN trim(field.label) = ANY(%({key})s) THEN '{answer}' ELSE {group} END"
+            columns.append(f"{group} AS group_{n}")
             # 임상의 PUBMED, 우수학술대회처럼 여기서 셀 수 없는 실적도 인정하는 분야는 미달로 단정하지 않는다.
             verdict = (
-                f"CASE group_{n}.label WHEN '인문' THEN ({met['a']}) OR ({met['b']}) WHEN '이공' THEN {met['c']} "
+                f"CASE {group} WHEN '인문' THEN ({met['a']}) OR ({met['b']}) WHEN '이공' THEN {met['c']} "
                 f"WHEN '이공(추가 인정)' THEN CASE WHEN {met['c']} THEN true END END"
             )
             columns.append(
-                f"CASE WHEN group_{n}.label <> '인문' THEN count_{n}c.found "
+                f"CASE WHEN {group} <> '인문' THEN count_{n}c.found "
                 f"WHEN {met['a']} THEN count_{n}a.found ELSE count_{n}b.found END AS found_{n}"
             )
         else:  # 판정 기준이 정해지지 않은 조건은 확인 불가로 둔다.

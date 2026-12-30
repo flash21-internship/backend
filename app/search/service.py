@@ -38,10 +38,7 @@ class DatabaseSearch:
                 Unknown(
                     criterion_id=rule.id,
                     application_id=apply_no,
-                    reason=(
-                        unavailable[rule.id].reason if rule.id in unavailable
-                        else "판정에 필요한 값이 없거나 해석할 수 없음"
-                    ),
+                    **_reason(row, n, rule, unavailable),
                 )
                 for n, rule in enumerate(rules)
                 if row[f"rule_{n}"] is None
@@ -59,6 +56,15 @@ class DatabaseSearch:
                     )
                 )
         return Matches(items=items, unverifiable=missing)
+
+
+def _reason(row, n, rule, unavailable) -> dict:
+    if rule.id in unavailable:
+        return {"reason": unavailable[rule.id].reason}
+    if rule.field == "paper_qualification" and row[f"group_{n}"] is None and row["research_field"]:
+        field = row["research_field"]
+        return {"reason": f"모집 분야 '{field}'의 계열을 알 수 없음", "ask_group_of": field}
+    return {"reason": "판정에 필요한 값이 없거나 해석할 수 없음"}
 
 
 def _evidence(row, met, fallback_rule_id) -> list[Evidence]:

@@ -244,7 +244,7 @@ def test_paper_rules_do_not_share_conditions(db, journal):
 def test_paper_qualification_follows_the_group_of_the_field(db, journal, group, field, indexes, verdict):
     if group:
         db.execute("INSERT INTO code_labels VALUES ('group', 'F1', %s)", [group])
-    rule = {"id": "q", "field": "paper_qualification", "operator": "eq", "value": "FAST"}
+    rule = {"id": "q", "field": "paper_qualification", "operator": "eq", "value": {"notice": "FAST"}}
     journal(rule, field=field)
     db.execute("DELETE FROM achievements WHERE apply_no = 'A01'")
     for n, index in enumerate(indexes):

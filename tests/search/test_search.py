@@ -76,8 +76,23 @@ def test_paper_count_passes_the_guard_and_returns_evidence(db):
     matches = search(db, criteria({"id": "n", "field": "paper_count", "operator": "gte", "value": value, "years": 4}))
     assert {r.application_id: [e.id for e in r.evidence] for r in matches.items}["A03"] == ["R04", "R05"]
     db.execute("INSERT INTO code_labels VALUES ('group', 'F1', '이공')")
-    matches = search(db, criteria({"id": "q", "field": "paper_qualification", "operator": "eq", "value": "FAST"}))
+    matches = search(db, criteria({"id": "q", "field": "paper_qualification", "operator": "eq", "value": {"notice": "FAST"}}))
     assert [(r.application_id, [e.id for e in r.evidence]) for r in matches.items] == [("A03", ["R04", "R05"])]
+
+
+def test_unknown_group_is_asked_and_the_answer_is_used(db):
+    db.execute("INSERT INTO code_labels VALUES ('index', 'K1', 'SCIE'), ('group', 'F1', '이공')")
+    db.execute("UPDATE applicants SET field_code = NULL WHERE apply_no = 'A08'")
+    rule = {"id": "q", "field": "paper_qualification", "operator": "eq", "value": {"notice": "FAST"}}
+    asked = {u.application_id: u.ask_group_of for u in search(db, criteria(rule)).unverifiable}
+    assert asked["A02"] == asked["A04"] == asked["A09"] == "로봇"
+    assert asked["A08"] is None  # 모집 분야를 몰라 되물을 이름이 없다.
+
+    for answer, met in [("인문", {"A02", "A03", "A04", "A09"}), ("이공", {"A03"})]:
+        rule["value"]["groups"] = {"로봇": answer, "인공지능": "이공"}
+        matches = search(db, criteria(rule))
+        assert {r.application_id for r in matches.items} == met
+        assert not any(u.ask_group_of for u in matches.unverifiable)
 
 
 def test_zero_threshold_still_has_evidence(db):

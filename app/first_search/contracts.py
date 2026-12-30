@@ -50,6 +50,13 @@ class Papers(Contract):
     )
 
 
+class Qualification(Contract):
+    """groups에는 계열을 알 수 없는 모집 분야를 사용자에게 되물어 받은 답을 넣는다."""
+
+    notice: Literal["FAST"]
+    groups: dict[Label, Literal["인문", "이공"]] = Field(default_factory=dict, max_length=50)
+
+
 class Rule(Contract):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     field: Literal[
@@ -62,7 +69,7 @@ class Rule(Contract):
         "career",
     ]
     operator: Literal["eq", "gte"]
-    value: Label | Degree | Career | Papers | Annotated[int, Field(strict=True, ge=0, le=100000)]
+    value: Label | Degree | Career | Papers | Qualification | Annotated[int, Field(strict=True, ge=0, le=100000)]
     years: int | None = Field(default=None, strict=True, ge=1, le=100)
 
     @model_validator(mode="after")
@@ -74,8 +81,8 @@ class Rule(Contract):
                 and isinstance(self.value, types[self.field])
                 and self.years is None
             )
-        elif self.field == "paper_qualification":  # value는 자격 기준을 정한 채용 공고의 유형이다.
-            valid = self.operator == "eq" and self.value == "FAST" and self.years is None
+        elif self.field == "paper_qualification":
+            valid = self.operator == "eq" and isinstance(self.value, Qualification) and self.years is None
         elif self.field == "paper_count":
             valid = self.operator == "gte" and isinstance(self.value, Papers)
         else:
@@ -134,6 +141,8 @@ class Unknown(Contract):
     criterion_id: str
     reason: str
     application_id: ApplicationId | None = None
+    # 값이 있으면 이 모집 분야의 계열을 사용자에게 되묻고, 답을 Qualification.groups에 넣어 다시 검색한다.
+    ask_group_of: Label | None = None
 
 
 class Draft(Criteria):

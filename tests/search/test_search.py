@@ -17,6 +17,7 @@ from app.search import runner
 from app.search.service import DatabaseSearch
 
 DB_DIR = Path(__file__).parents[2] / "db"
+EXPECTED = json.loads((DB_DIR / "expected.json").read_text(encoding="utf-8"))
 PAPER = {"id": "p", "field": "top_first_author_count", "operator": "gte", "value": 1, "years": 2}
 ROBOTICS = {"id": "f", "field": "research_field", "operator": "eq", "value": "로봇"}
 SCI = {"id": "s", "field": "sci_paper_count", "operator": "gte", "value": 3}
@@ -160,21 +161,10 @@ def test_reader_cannot_see_accounts_or_write(database):
                 database.execute(sql)
 
 
-@pytest.mark.parametrize(
-    "question,case_id",
-    [
-        ("최근 2년 내 유명학회에 1저자로 논문을 낸 교수", "paper-2y"),
-        ("최근 2년 내 유명학회 1저자 논문이 2편 이상인 교수", "paper-2y-min-2"),
-        ("로봇 분야에서 최근 3년 내 유명학회에 1저자로 논문을 낸 교수", "robotics-paper-3y"),
-        ("데이터베이스 분야에서 최근 2년 내 유명학회에 1저자로 논문을 낸 교수", "empty-result"),
-    ],
-)
-def test_m1_question_to_result(database, local_source, question, case_id):
+@pytest.mark.parametrize("expected", EXPECTED, ids=lambda case: case["id"])
+def test_m1_question_to_result(database, local_source, expected):
     """M1: 질문 입력 → 조건 확정 → SQL 조회 → 결과와 근거 반환을 HTTP로 확인한다."""
     load(database)
-    expected = next(
-        c for c in json.loads((DB_DIR / "expected.json").read_text(encoding="utf-8")) if c["id"] == case_id
-    )
     app = create_app()
     app.dependency_overrides[services] = lambda: FirstSearch(MockAI(), DatabaseSearch())
     origin = "https://test.example"
@@ -188,7 +178,7 @@ def test_m1_question_to_result(database, local_source, question, case_id):
         login = post("/api/auth/login", {"username": "alice", "password": "test-only"}, 200)
         client.headers["X-CSRF-Token"] = login["csrf_token"]
         path = "/api/conversations/" + post("/api/conversations", {}, 201)["conversation_id"]
-        draft = post(path + "/messages", {"content": question, "as_of": "2026-12-31"}, 201)["draft"]
+        draft = post(path + "/messages", {"content": expected["question"], "as_of": expected["reference_date"]}, 201)["draft"]
         selection = {key: draft[key] for key in ("draft_id", "revision")}
         version = post(path + "/criteria/confirm", selection, 200)["criteria_version"]
         search_body = {"criteria_version": version, "scope": {"type": "initial"}, "limit": 2}
@@ -202,6 +192,8 @@ def test_m1_question_to_result(database, local_source, question, case_id):
             items += page["items"]
 
     assert [item["application_id"] for item in items] == expected["apply_nos"]
-    papers = sorted(e["id"] for item in items for e in item["evidence"] if e["type"] == "paper")
-    assert papers == expected["evidence"].get("achievements", [])
-    assert sorted(u["application_id"] for u in page["unverifiable"]) == expected["unknown_apply_nos"]
+    for table, kind in (("achievements", "paper"), ("degrees", "degree"), ("careers", "career")):
+        found = sorted(e["id"] for item in items for e in item["evidence"] if e["type"] == kind)
+        assert found == expected["evidence"].get(table, [])
+    # 한 지원서에 확인 불가한 조건이 여러 개일 수 있다.
+    assert sorted({u["application_id"] for u in page["unverifiable"]}) == expected["unknown_apply_nos"]

@@ -9,12 +9,7 @@ from app.first_search.contracts import Criteria
 from app.search.builder import build
 
 EXPECTED = Path(__file__).parents[2] / "db" / "expected.json"
-# 현재 조건 규격(contracts.Rule)에는 학위와 경력이 없어 분야와 논문 질문만 다룬다.
-CASES = [
-    case
-    for case in json.loads(EXPECTED.read_text(encoding="utf-8"))
-    if not case["criteria"]["degree"] and not case["criteria"]["career"]
-]
+CASES = json.loads(EXPECTED.read_text(encoding="utf-8"))
 
 
 def field(id, value):
@@ -23,6 +18,15 @@ def field(id, value):
 
 def paper(id, years=2, count=1):
     return {"id": id, "field": "top_first_author_count", "operator": "gte", "value": count, "years": years}
+
+
+def degree(id, level="박사", major="컴퓨터공학"):
+    return {"id": id, "field": "degree", "operator": "eq", "value": {"level": level, "major": major}}
+
+
+def career(id, years=5, workplace="산업체"):
+    value = {"workplace": workplace, "min_years": years}
+    return {"id": id, "field": "career", "operator": "gte", "value": value}
 
 
 def criteria(*items, op="and", as_of="2026-12-31", preferred=()):
@@ -43,13 +47,22 @@ def split(rows):
 def test_expected_answers(db, case):
     want = case["criteria"]
     items = [field("f", want["field"])] if want["field"] else []
-    items.append(paper("p", want["paper"]["years"], want["paper"]["min_count"]))
+    tables = {}
+    if want["paper"]:
+        tables[len(items)] = "achievements"
+        items.append(paper("p", want["paper"]["years"], want["paper"]["min_count"]))
+    if want["degree"]:
+        tables[len(items)] = "degrees"
+        items.append(degree("d", **want["degree"]))
+    if want["career"]:
+        tables[len(items)] = "careers"
+        items.append(career("c", want["career"]["min_years"], want["career"]["workplace"]))
     rows = run(db, criteria(*items, as_of=case["reference_date"]))
 
     assert split(rows) == (case["apply_nos"], case["unknown_apply_nos"])
-    papers = f"papers_{len(items) - 1}"
-    evidence = sorted(p["id"] for r in rows if r["verdict"] for p in r[papers])
-    assert evidence == case["evidence"].get("achievements", [])
+    for n, table in tables.items():
+        evidence = sorted(found["id"] for r in rows if r["verdict"] for found in r[f"found_{n}"])
+        assert evidence == case["evidence"].get(table, [])
 
 
 def test_or_keeps_unknown_only_when_it_matters(db):
@@ -102,3 +115,28 @@ def test_values_are_never_part_of_the_sql(db):
 
 def test_leap_day_reference_date(db):
     assert isinstance(run(db, criteria(paper("p", 1), as_of=date(2024, 2, 29).isoformat())), list)
+
+
+@pytest.mark.parametrize(
+    "periods,verdict",
+    [
+        ([("2019-01-01", "2023-12-31")], True),
+        ([("2019-01-01", "2023-12-29")], False),  # 5 * 365일에서 하루 모자람
+        ([("2018-01-01", "2023-12-31"), ("2019-01-01", "2020-12-31")], True),  # 긴 경력 안에 포함된 경력
+        ([("2018-01-01", "2020-12-31"), ("2019-01-01", "2021-12-31")], False),  # 겹쳐서 4년
+        ([("2024-01-01", "2035-12-31")], False),  # 기준일까지만 센다.
+        ([("2027-01-01", "2035-12-31")], False),
+        ([("2023-12-31", "2010-01-01")], None),  # 시작일이 종료일보다 늦음
+        ([("2019-01-01", None)], None),
+        ([("2015-01-01", "2022-12-31"), (None, None)], True),  # 이미 충족이라 나머지는 상관없음
+    ],
+)
+def test_career_periods(db, periods, verdict):
+    db.execute("DELETE FROM careers WHERE apply_no = 'A01'")
+    for n, (start, end) in enumerate(periods):
+        db.execute(
+            "INSERT INTO careers (id, apply_no, workplace_code, started_at, ended_at) VALUES (%s, 'A01', 'P2', %s, %s)",
+            [f"X{n}", start, end],
+        )
+    rows = run(db, criteria(field("f", "인공지능"), preferred=[career("c")]))
+    assert next(r["rule_1"] for r in rows if r["apply_no"] == "A01") is verdict

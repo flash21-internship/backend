@@ -6,31 +6,21 @@ AND와 OR로 묶어도 SQL이 확인 불가를 올바르게 전파한다.
 
 from app.first_search.contracts import Criteria, Group, Rule
 
-# 지원자의 논문별 판정 재료. 기간은 조건마다 달라 아래 PAPER_COUNT에서 비교한다.
-# '2024'처럼 일부만 적힌 날짜는 가능한 첫날(first_day)과 마지막 날(last_day)로 바꾼다.
-FIRST_AUTHOR_PAPERS = r"""
-top_papers AS (
-  SELECT a.apply_no, a.id, a.title,
-         coalesce(lower(nullif(trim(a.doi), '')), a.id) AS paper_key,
-         kind.label = '논문'
-           AND author.label IN ('1저자', '공동1저자')
-           AND CASE WHEN trim(a.venue) <> ''
-                    THEN lower(trim(a.venue)) IN (SELECT t.alias FROM top_venues AS t) END AS qualifies,
-         make_date(d.y, coalesce(d.m, 1), coalesce(d.d, 1)) AS first_day,
-         CASE WHEN d.d IS NULL
-              THEN (make_date(d.y, coalesce(d.m, 12), 1) + make_interval(months => 1))::date - 1
-              ELSE make_date(d.y, d.m, d.d) END AS last_day
-  FROM achievements AS a
-  LEFT JOIN code_labels AS kind ON kind.kind = 'achievement' AND kind.code = a.kind_code
-  LEFT JOIN code_labels AS author ON author.kind = 'author' AND author.code = a.author_code
-  LEFT JOIN (
-    SELECT p.id, p.y, p.m, p.d
+
+def _dates(table: str, column: str) -> str:
+    """날짜 문자열을 가능한 첫날과 마지막 날로 바꾼다. '2024'는 1월 1일부터 12월 31일까지다."""
+    return rf"""(
+    SELECT p.id,
+           make_date(p.y, coalesce(p.m, 1), coalesce(p.d, 1)) AS first_day,
+           CASE WHEN p.d IS NULL
+                THEN (make_date(p.y, coalesce(p.m, 12), 1) + make_interval(months => 1))::date - 1
+                ELSE make_date(p.y, p.m, p.d) END AS last_day
     FROM (
       SELECT s.id, s.parts[1]::int AS y, s.parts[2]::int AS m, s.parts[3]::int AS d
       FROM (
-        SELECT r.id, regexp_match(trim(r.published_at),
-                 '^([0-9]{4})(?:[-.]?([0-9]{2})(?:[-.]?([0-9]{2}))?)?$') AS parts
-        FROM achievements AS r
+        SELECT r.id, regexp_match(trim(r.{column}),
+                 '^([0-9]{{4}})(?:[-.]?([0-9]{{2}})(?:[-.]?([0-9]{{2}}))?)?$') AS parts
+        FROM {table} AS r
       ) AS s
     ) AS p
     WHERE p.y > 0
@@ -39,8 +29,26 @@ top_papers AS (
         WHEN p.y > 0 AND p.m BETWEEN 1 AND 12
         THEN extract(day FROM (make_date(p.y, p.m, 1) + make_interval(months => 1))::date - 1)
         ELSE 31 END
-  ) AS d ON d.id = a.id
+  )"""
+
+
+# 지원자의 논문별 판정 재료. 기간은 조건마다 달라 아래 PAPER_COUNT에서 비교한다.
+FIRST_AUTHOR_PAPERS = f"""
+top_papers AS (
+  SELECT a.apply_no, a.id, a.title,
+         coalesce(lower(nullif(trim(a.doi), '')), a.id) AS paper_key,
+         kind.label = '논문'
+           AND author.label IN ('1저자', '공동1저자')
+           AND CASE WHEN trim(a.venue) <> ''
+                    THEN lower(trim(a.venue)) IN (SELECT t.alias FROM top_venues AS t) END AS qualifies,
+         d.first_day, d.last_day
+  FROM achievements AS a
+  LEFT JOIN code_labels AS kind ON kind.kind = 'achievement' AND kind.code = a.kind_code
+  LEFT JOIN code_labels AS author ON author.kind = 'author' AND author.code = a.author_code
+  LEFT JOIN {_dates("achievements", "published_at")} AS d ON d.id = a.id
 )"""
+
+# 아래 세 틀은 모두 지원자별 confirmed(확실한 양), unknown(확인 불가한 양), found(근거)를 만든다.
 
 # 같은 지원자가 같은 논문을 여러 번 등록했으면 한 편으로 센다.
 PAPER_COUNT = """
@@ -49,7 +57,7 @@ PAPER_COUNT = """
          count(*) FILTER (WHERE g.ok) AS confirmed,
          count(*) FILTER (WHERE g.ok IS NULL) AS unknown,
          jsonb_agg(jsonb_build_object('id', g.id, 'title', g.title) ORDER BY g.id)
-           FILTER (WHERE g.ok) AS papers
+           FILTER (WHERE g.ok) AS found
   FROM (
     SELECT j.apply_no,
            CASE WHEN bool_or(j.ok) THEN true
@@ -74,12 +82,64 @@ PAPER_COUNT = """
   GROUP BY g.apply_no
 )"""
 
+DEGREE = f"""
+{{name}} AS (
+  SELECT j.apply_no,
+         count(*) FILTER (WHERE j.ok) AS confirmed,
+         count(*) FILTER (WHERE j.ok IS NULL) AS unknown,
+         jsonb_agg(jsonb_build_object('id', j.id, 'title', j.title) ORDER BY j.id)
+           FILTER (WHERE j.ok) AS found
+  FROM (
+    SELECT g.apply_no, g.id, concat(g.major, ' ', level.label) AS title,
+           level.label = %({{level}})s
+             AND nullif(trim(g.major), '') = %({{major}})s
+             AND CASE WHEN d.last_day <= %(as_of)s::date THEN true
+                      WHEN d.first_day > %(as_of)s::date THEN false END AS ok
+    FROM degrees AS g
+    LEFT JOIN code_labels AS level ON level.kind = 'level' AND level.code = g.level_code
+    LEFT JOIN {_dates("degrees", "acquired_at")} AS d ON d.id = g.id
+  ) AS j
+  GROUP BY j.apply_no
+)"""
+
+# 단위는 일이다. 겹친 기간은 한 번만 세려고 앞 경력들이 끝난 날(covered) 다음부터 더한다.
+# shortcut: 확인 불가한 경력이 있으면 길이와 상관없이 전체를 확인 불가로 본다. 너무 많이 나오면 최대 길이를 계산한다.
+CAREER = f"""
+{{name}} AS (
+  SELECT k.apply_no,
+         coalesce(sum(greatest(0, k.last_day - greatest(k.first_day, k.covered + 1) + 1))
+           FILTER (WHERE k.ok), 0) AS confirmed,
+         count(*) FILTER (WHERE k.ok IS NULL) * %({{value}})s AS unknown,
+         jsonb_agg(jsonb_build_object('id', k.id, 'title', k.title) ORDER BY k.id)
+           FILTER (WHERE k.ok) AS found
+  FROM (
+    SELECT j.apply_no, j.id, j.title, j.ok, j.first_day, j.last_day,
+           max(j.last_day) OVER (PARTITION BY j.apply_no, j.ok ORDER BY j.first_day, j.id
+             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS covered
+    FROM (
+      SELECT c.apply_no, c.id, concat(c.institution, ' ', c.position) AS title,
+             b.first_day, least(e.last_day, %(as_of)s::date) AS last_day,
+             workplace.label = %({{workplace}})s
+               AND CASE WHEN b.first_day > %(as_of)s::date THEN false
+                        WHEN b.first_day <= e.last_day THEN true END AS ok
+      FROM careers AS c
+      LEFT JOIN code_labels AS workplace
+        ON workplace.kind = 'workplace' AND workplace.code = c.workplace_code
+      LEFT JOIN {_dates("careers", "started_at")} AS b ON b.id = c.id
+      LEFT JOIN {_dates("careers", "ended_at")} AS e ON e.id = c.id
+    ) AS j
+  ) AS k
+  GROUP BY k.apply_no
+)"""
+
+COUNTED = {"top_first_author_count": PAPER_COUNT, "degree": DEGREE, "career": CAREER}
+
 
 def build(criteria: Criteria) -> tuple[str, dict]:
     """지원서마다 한 행을 반환하는 SQL을 만든다. 조건을 확실히 못 맞춘 지원서는 빠진다.
 
     결과 컬럼: apply_no, research_field, verdict, 그리고 rule_ids() 순서대로
-    rule_N(판정)과 papers_N(근거 논문, 논문 조건만).
+    rule_N(판정)과 found_N(근거 논문, 학위, 경력. 연구 분야와 SCI 조건에는 없다).
     """
     params = {"as_of": criteria.as_of}
     ctes, joins, verdicts, columns = [], [], [], []
@@ -87,25 +147,35 @@ def build(criteria: Criteria) -> tuple[str, dict]:
     for n, rule in enumerate(all_rules(criteria)):
         names[rule.id] = f"v.rule_{n}"
         columns.append(f"v.rule_{n}")
-        params[f"value_{n}"] = rule.value
         if rule.field == "research_field":
+            params[f"value_{n}"] = rule.value
             verdict = f"field.label = %(value_{n})s"
-        elif rule.field == "top_first_author_count":
-            params[f"years_{n}"] = rule.years
-            ctes.append(PAPER_COUNT.replace("{name}", f"count_{n}").replace("{years}", f"years_{n}"))
+        elif rule.field in COUNTED:
+            if rule.field == "degree":
+                values = {"value": 1, "level": rule.value.level, "major": rule.value.major}
+            elif rule.field == "career":  # 정답 데이터(test_fixtures.py)와 같이 1년을 365일로 센다.
+                values = {"value": rule.value.min_years * 365, "workplace": rule.value.workplace}
+            else:
+                values = {"value": rule.value, "years": rule.years}
+            cte = COUNTED[rule.field].replace("{name}", f"count_{n}")
+            for key, value in values.items():
+                params[f"{key}_{n}"] = value
+                cte = cte.replace(f"{{{key}}}", f"{key}_{n}")
+            ctes.append(cte)
             joins.append(f"LEFT JOIN count_{n} ON count_{n}.apply_no = p.apply_no")
-            columns.append(f"count_{n}.papers AS papers_{n}")
+            columns.append(f"count_{n}.found AS found_{n}")
             confirmed, unknown = (f"coalesce(count_{n}.{c}, 0)" for c in ("confirmed", "unknown"))
             verdict = (
                 f"CASE WHEN {confirmed} >= %(value_{n})s THEN true "
                 f"WHEN {confirmed} + {unknown} >= %(value_{n})s THEN NULL ELSE false END"
             )
         else:  # 판정 기준이 정해지지 않은 조건은 확인 불가로 둔다.
-            del params[f"value_{n}"]
             verdict = "NULL::boolean"
         verdicts.append(f"{verdict} AS rule_{n}")
 
-    with_clause = "WITH " + ",".join([FIRST_AUTHOR_PAPERS, *ctes]) if ctes else ""
+    if any(rule.field == "top_first_author_count" for rule in all_rules(criteria)):
+        ctes.insert(0, FIRST_AUTHOR_PAPERS)
+    with_clause = "WITH " + ",".join(ctes) if ctes else ""
     required = _combine(criteria.required, names)
     return (
         f"""{with_clause}

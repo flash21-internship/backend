@@ -4,6 +4,8 @@ from app import source_db
 from app.first_search.contracts import Criteria, Evidence, Matches, Row, Unknown
 from app.search import builder, runner
 
+TYPES = {"top_first_author_count": "paper", "degree": "degree", "career": "career"}
+
 
 class DatabaseSearch:
     def __init__(self, connect: runner.Connect = source_db.connect):
@@ -55,9 +57,9 @@ def _evidence(row, met, fallback_rule_id) -> list[Evidence]:
     for n, rule in met:
         if rule.field == "research_field":
             evidence.append(_profile(row, rule.id))
-        for paper in row.get(f"papers_{n}") or []:
-            title = paper["title"] or "(제목 없음)"
-            evidence.append(Evidence(id=paper["id"], type="paper", title=title, criterion_id=rule.id))
+        for found in row.get(f"found_{n}") or []:
+            title = (found["title"] or "").strip() or "(제목 없음)"
+            evidence.append(Evidence(id=found["id"], type=TYPES[rule.field], title=title, criterion_id=rule.id))
     # "논문 0편 이상"처럼 근거 없이 충족되는 조건도 규격상 근거가 하나는 필요하다.
     return evidence or [_profile(row, met[0][1].id if met else fallback_rule_id)]
 

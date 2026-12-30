@@ -1,14 +1,13 @@
 """검사한 SQL을 원천 DB에서 읽기 전용으로 실행한다."""
 
 import logging
-import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 
 import psycopg
 from psycopg.rows import dict_row
 
-from app import source_db
+from app import search_limits, source_db
 from app.first_search.contracts import SearchRejected, SearchUnavailable
 from app.search import guard
 
@@ -21,10 +20,11 @@ def fetch(sql: str, params: dict | None = None, connect: Connect = source_db.con
 
     페이지는 대화 쪽에서 나눈다. 여기서 자르면 첫 페이지가 전체 후보로 저장될 수 있다.
     """
-    limit = int(os.getenv("SEARCH_MAX_ROWS") or 5000)
     # 하위 쿼리의 ORDER BY 순서는 바깥에 정렬이나 조인이 없으면 PostgreSQL에서 유지된다.
-    query = f"SELECT * FROM ({guard.check(sql)}) AS q LIMIT {limit + 1}"
+    checked = guard.check(sql)
     try:
+        limit = search_limits.max_rows()
+        query = f"SELECT * FROM ({checked}) AS q LIMIT {limit + 1}"
         query = source_db.apply_mapping(query, bool(params))
         with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
             rows = cur.execute(query, params or None).fetchall()

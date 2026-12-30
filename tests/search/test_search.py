@@ -1,4 +1,5 @@
 import json
+import os
 from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
@@ -150,22 +151,41 @@ def load(conn):
         conn.execute((DB_DIR / name).read_text(encoding="utf-8"))
 
 
+def check_reader(conn):
+    assert conn.execute("SELECT count(*) FROM applicants").fetchone() == (10,)
+    for sql in ("SELECT * FROM app.users", "SELECT * FROM app.messages", "DELETE FROM applicants"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            conn.execute(sql)
+
+
 def test_reader_cannot_see_accounts_or_write(database):
-    """B의 migration과 C의 가상 데이터를 함께 넣은 DB에서 검색 계정의 권한을 확인한다."""
+    """권한은 읽기 전용 연결 옵션 없이도 제한돼야 한다."""
     load(database)
     with database.transaction(force_rollback=True):
         database.execute("SET LOCAL ROLE search_reader")
-        assert database.execute("SELECT count(*) FROM applicants").fetchone() == (10,)
-        for sql in ("SELECT * FROM app.users", "SELECT * FROM app.messages", "DELETE FROM applicants"):
-            with pytest.raises(psycopg.errors.InsufficientPrivilege), database.transaction():
-                database.execute(sql)
+        check_reader(database)
+    if password := os.getenv("TEST_SEARCH_READER_PASSWORD"):
+        with psycopg.connect(user="search_reader", password=password) as reader:
+            assert reader.execute("SELECT session_user").fetchone() == ("search_reader",)
+            check_reader(reader)
 
 
-@pytest.mark.parametrize("expected", EXPECTED, ids=lambda case: case["id"])
-def test_m1_question_to_result(database, local_source, monkeypatch, expected):
-    """M1: 질문 입력 → 조건 확정 → SQL 조회 → 결과와 근거 반환을 HTTP로 확인한다."""
+BY_ID = {case["id"]: case for case in EXPECTED}
+
+
+@pytest.mark.parametrize(
+    "question_id,answer_id",
+    [pytest.param(key, key, id=key) for key in BY_ID]
+    + [pytest.param("paper-2y", "paper-2y-min-2", id="edit-paper-count")],
+)
+def test_m1_question_to_result(database, local_source, monkeypatch, question_id, answer_id):
+    """M1: 질문 입력 → 조건 수정·확정 → SQL 조회 → 결과와 근거 반환."""
     load(database)
+    question, expected = BY_ID[question_id], BY_ID[answer_id]
     monkeypatch.setenv("FIRST_SEARCH_BACKEND", "database")
+    if password := os.getenv("TEST_SEARCH_READER_PASSWORD"):
+        monkeypatch.setenv("SOURCE_DB_USER", "search_reader")
+        monkeypatch.setenv("SOURCE_DB_PASSWORD", password)
     app = create_app()
     origin = "https://test.example"
     with TestClient(app, base_url=origin, headers={"Origin": origin}) as client:
@@ -178,8 +198,20 @@ def test_m1_question_to_result(database, local_source, monkeypatch, expected):
         login = post("/api/auth/login", {"username": "alice", "password": "test-only"}, 200)
         client.headers["X-CSRF-Token"] = login["csrf_token"]
         path = "/api/conversations/" + post("/api/conversations", {}, 201)["conversation_id"]
-        draft = post(path + "/messages", {"content": expected["question"], "as_of": expected["reference_date"]}, 201)["draft"]
+        draft = post(path + "/messages", {"content": question["question"], "as_of": question["reference_date"]}, 201)["draft"]
         selection = {key: draft[key] for key in ("draft_id", "revision")}
+        if question_id != answer_id:
+            required = draft["required"]
+            assert required["items"][0]["value"] == 1
+            required["items"][0]["value"] = 2
+            edit = client.patch(
+                path + "/criteria",
+                json={**selection, "required": required},
+                headers={"Idempotency-Key": str(uuid4())},
+            )
+            assert edit.status_code == 200, edit.text
+            draft = edit.json()
+            selection["revision"] = draft["revision"]
         version = post(path + "/criteria/confirm", selection, 200)["criteria_version"]
         search_body = {"criteria_version": version, "scope": {"type": "initial"}, "limit": 2}
         page = post(path + "/search", search_body, 201)
@@ -193,8 +225,18 @@ def test_m1_question_to_result(database, local_source, monkeypatch, expected):
             items += page["items"]
 
     assert [item["application_id"] for item in items] == expected["apply_nos"]
-    for table, kind in (("achievements", "paper"), ("degrees", "degree"), ("careers", "career")):
-        found = sorted(e["id"] for item in items for e in item["evidence"] if e["type"] == kind)
-        assert found == expected["evidence"].get(table, [])
+    rules = {rule["field"]: rule["id"] for rule in draft["required"]["items"]}
+    for table, kind, field in (
+        ("achievements", "paper", "top_first_author_count"),
+        ("degrees", "degree", "degree"),
+        ("careers", "career", "career"),
+    ):
+        refs = expected["evidence"].get(table, [])
+        owners = dict(database.execute(f"SELECT id, apply_no FROM {table}").fetchall())
+        found = sorted(
+            (item["application_id"], e["criterion_id"], e["id"])
+            for item in items for e in item["evidence"] if e["type"] == kind
+        )
+        assert found == sorted((owners[ref], rules[field], ref) for ref in refs)
     # 한 지원서에 확인 불가한 조건이 여러 개일 수 있다.
     assert sorted({u["application_id"] for u in page["unverifiable"]}) == expected["unknown_apply_nos"]

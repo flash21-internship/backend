@@ -74,7 +74,7 @@ def test_paper_count_passes_the_guard_and_returns_evidence(db):
     db.execute("INSERT INTO code_labels VALUES ('index', 'K1', 'SCIE')")
     value = {"min_count": 2, "authors": ["1저자", "교신저자"], "indexes": ["SCIE", "KCI"]}
     matches = search(db, criteria({"id": "n", "field": "paper_count", "operator": "gte", "value": value, "years": 4}))
-    assert {r.application_id: [e.id for e in r.evidence] for r in matches.items}["A03"] == ["R04", "R05"]
+    assert {r.application_id: [e.id for e in r.evidence] for r in matches.items}["A03"] == ["J03", "J04", "R04", "R05"]
 
 
 def test_unknown_group_is_asked_and_the_answer_is_used(db):

@@ -1,0 +1,65 @@
+[
+  {
+    "id": "paper-2y",
+    "question": "최근 2년 내 유명학회에 1저자로 논문을 낸 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 1, "first_author": true, "top_venue": true}, "degree": null, "career": null},
+    "apply_nos": ["A01", "A02", "A03", "A06", "A09"],
+    "evidence": {"achievements": ["R01", "R03", "R04", "R05", "R10", "R14"]},
+    "unknown_apply_nos": ["A04", "A05", "A10"]
+  },
+  {
+    "id": "paper-2y-min-2",
+    "question": "최근 2년 내 유명학회 1저자 논문이 2편 이상인 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 2, "first_author": true, "top_venue": true}, "degree": null, "career": null},
+    "apply_nos": ["A03"],
+    "evidence": {"achievements": ["R04", "R05"]},
+    "unknown_apply_nos": ["A10"]
+  },
+  {
+    "id": "robotics-paper-3y",
+    "question": "로봇 분야에서 최근 3년 내 유명학회에 1저자로 논문을 낸 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": "로봇", "paper": {"years": 3, "min_count": 1, "first_author": true, "top_venue": true}, "degree": null, "career": null},
+    "apply_nos": ["A02", "A04", "A09"],
+    "evidence": {"achievements": ["R03", "R07", "R14"]},
+    "unknown_apply_nos": []
+  },
+  {
+    "id": "empty-result",
+    "question": "데이터베이스 분야에서 최근 2년 내 유명학회에 1저자로 논문을 낸 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": "데이터베이스", "paper": {"years": 2, "min_count": 1, "first_author": true, "top_venue": true}, "degree": null, "career": null},
+    "apply_nos": [],
+    "evidence": {},
+    "unknown_apply_nos": []
+  },
+  {
+    "id": "cs-phd",
+    "question": "컴퓨터공학 박사학위 소지자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": null, "degree": {"level": "박사", "major": "컴퓨터공학"}, "career": null},
+    "apply_nos": ["A01", "A03", "A09"],
+    "evidence": {"degrees": ["E01", "E03", "E07"]},
+    "unknown_apply_nos": ["A05", "A08", "A10"]
+  },
+  {
+    "id": "industry-5y",
+    "question": "산업체 경력이 5년 이상인 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": null, "degree": null, "career": {"workplace": "산업체", "min_years": 5}},
+    "apply_nos": ["A01", "A08"],
+    "evidence": {"careers": ["C01", "C08", "C09"]},
+    "unknown_apply_nos": ["A03", "A06", "A09"]
+  },
+  {
+    "id": "paper-2y-and-cs-phd",
+    "question": "컴퓨터공학 박사이면서 최근 2년 내 유명학회에 1저자로 논문을 낸 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 1, "first_author": true, "top_venue": true}, "degree": {"level": "박사", "major": "컴퓨터공학"}, "career": null},
+    "apply_nos": ["A01", "A03", "A09"],
+    "evidence": {"achievements": ["R01", "R04", "R05", "R14"], "degrees": ["E01", "E03", "E07"]},
+    "unknown_apply_nos": ["A05", "A10"]
+  }
+]

@@ -1,55 +1,46 @@
-import logging
-from uuid import uuid4
+import os
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from starlette.exceptions import HTTPException
+import httpx
+import psycopg
+from fastapi import FastAPI
 
-from app.api import errors
-from app.api.routers import health
+from app import source_db
 
-logger = logging.getLogger(__name__)
+app = FastAPI(title="backend", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(
-        title="backend",
-        docs_url="/api/docs",
-        openapi_url="/api/openapi.json",
-        exception_handlers={
-            HTTPException: errors.http_error,
-            RequestValidationError: errors.invalid_input,
-            Exception: errors.internal_error,
-        },
-    )
-
-    @app.middleware("http")
-    async def request_id(request: Request, call_next):
-        request.state.request_id = str(uuid4())
-        try:
-            response = await call_next(request)
-        except Exception as exc:
-            logger.error(
-                "request_id=%s error=%s", request.state.request_id, type(exc).__name__
-            )
-            raise
-        response.headers[errors.REQUEST_ID] = request.state.request_id
-        return response
-
-    header = {errors.REQUEST_ID: {"schema": {"type": "string", "format": "uuid"}}}
-    app.include_router(
-        health.router,
-        prefix="/api",
-        responses={
-            200: {"headers": header},
-            "default": {
-                "model": errors.ErrorResponse,
-                "description": "공통 오류",
-                "headers": header,
-            },
-        },
-    )
-    return app
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
 
 
-app = create_app()
+@app.get("/api/status")
+def status():
+    return {"db": db_ok(), "source_db": source_db_ok(), "ai": ai_ok()}
+
+
+def db_ok() -> bool:
+    try:
+        # 접속 정보는 PGHOST, PGUSER, PGPASSWORD, PGDATABASE 환경 변수에서 읽는다.
+        with psycopg.connect(connect_timeout=3) as conn:
+            conn.execute("SELECT 1")
+        return True
+    except psycopg.Error:
+        return False
+
+
+def source_db_ok() -> bool:
+    try:
+        with source_db.connect() as conn:
+            conn.execute("SELECT 1")
+        return True
+    except (RuntimeError, psycopg.Error):  # RuntimeError: .env에 접속 정보가 없음
+        return False
+
+
+def ai_ok() -> bool:
+    try:
+        url = os.getenv("AI_URL", "http://localhost:8001")
+        return httpx.get(f"{url}/health", timeout=3).is_success
+    except httpx.HTTPError:
+        return False

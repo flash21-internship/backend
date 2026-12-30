@@ -5,6 +5,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
+# 회사 DB의 실제 테이블 구조와 매핑 (레포에 올리지 않음)
+private/
+
 # 업로드된 채용 문서
 uploads/
 

@@ -21,3 +21,30 @@ def test_is_read_only(monkeypatch):
         monkeypatch.setenv(f"SOURCE_DB_{name}", os.environ.get(key, default))
     with source_db.connect() as conn, pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
         conn.execute("CREATE TABLE should_not_exist (id int)")
+
+
+def test_mapping_exposes_only_our_names(db, monkeypatch, tmp_path):
+    db.execute("CREATE TABLE original (no text, secret text, memo text)")
+    db.execute("INSERT INTO original VALUES ('B01', '비공개', '100%'), ('B02', '비공개', '50')")
+    mapping = tmp_path / "mapping.sql"
+    mapping.write_text(
+        "applicants AS (SELECT no AS apply_no, memo AS name FROM original WHERE memo LIKE '%\\%')",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SOURCE_DB_MAPPING", str(mapping))
+
+    query = source_db.apply_mapping("SELECT * FROM applicants", False)
+    assert db.execute(query).fetchall() == [("B01", "100%")]
+    query = source_db.apply_mapping("SELECT apply_no FROM applicants WHERE apply_no = %(no)s", True)
+    assert db.execute(query, {"no": "B01"}).fetchall() == [("B01",)]
+
+
+def test_without_mapping_uses_synthetic_tables(db, monkeypatch):
+    monkeypatch.setenv("SOURCE_DB_MAPPING", "")
+    query = source_db.apply_mapping("SELECT count(*) FROM applicants", False)
+    assert db.execute(query).fetchone() == (10,)
+
+
+def test_synthetic_schema_provides_every_table(db):
+    rows = db.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'test_fixtures'")
+    assert {row[0] for row in rows} == source_db.TABLES

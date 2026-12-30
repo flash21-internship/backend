@@ -46,6 +46,7 @@ psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -f db/schema.sql -f db/see
 
 - 접속 정보, 실제 테이블명·컬럼명, 지원자 데이터는 **커밋, PR, 이슈에 적지 않습니다.**
 - 실제 구조가 필요한 파일은 Git에서 제외되는 `private/`에 둡니다.
+- 검색 코드는 `applicants`, `achievements`처럼 우리가 정한 이름만 씁니다. 회사 DB를 조회할 때는 `SOURCE_DB_MAPPING=private/source_mapping.sql`로 매핑 파일을 지정합니다. 매핑 파일은 GitHub이 아닌 곳에서 전달받습니다.
 - 앱은 회사 DB에 읽기 전용으로 접속합니다. 연결은 다음 명령으로 확인합니다.
 
 ```bash

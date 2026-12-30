@@ -12,7 +12,7 @@
 ## SQL 안전 규칙
 
 - 읽기 전용 DB 계정으로 `SELECT` 한 문장만 실행하고, 실행 시간과 행 수를 제한합니다.
-- 후속 검색은 서버가 기본 후보군 안으로 제한합니다. `public.professors`처럼 스키마를 직접 지정한 SQL은 거부합니다.
+- 후속 검색의 후보군 제한은 M2에서 구현할 예정입니다. `public.professors`처럼 스키마를 직접 지정한 SQL은 거부합니다.
 - 실제 지원자 데이터는 로그인과 권한 관리가 준비된 뒤에 넣습니다.
 
 ## 로컬 DB와 테스트
@@ -68,7 +68,7 @@ python -c "from dotenv import load_dotenv; load_dotenv(); from app import source
 채용 조건을 대화로 입력하거나 문서로 업로드하면, 조건에 맞는 교수를 찾아 근거와 함께 보여주는 채팅 서비스입니다.
 AI는 조건 검색만 돕고, 채용과 탈락은 사람이 결정합니다.
 
-> 현재 상태 확인, 세션 인증, [대화와 메시지 저장](docs/CONVERSATIONS.md), [조건 확인과 첫 모의 검색](docs/FIRST_SEARCH.md)을 지원합니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
+> [API 명세서](docs/API.md)와 [개발 로드맵](ROADMAP.md)에서 현재 구현 범위를 확인할 수 있습니다. 세션 인증, [대화와 메시지 저장](docs/CONVERSATIONS.md), [조건 확인과 첫 검색](docs/FIRST_SEARCH.md)을 지원합니다. 질문은 MockAI로 해석하며 검색은 가상 정답 또는 PostgreSQL을 사용합니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
 
 ## 전체 구조
 
@@ -175,7 +175,7 @@ HTTPS 출처에서는 Secure 쿠키를 사용합니다.
 
 보호할 라우터에서 `CurrentSession`으로 사용자를 확인합니다. 조회 시 세션의 user_id로 범위를 제한하고,
 `require_owner`에 저장된 소유자 ID와 실제 상위 대화 ID, 경로의 대화 ID를 전달합니다.
-목록에도 동일한 사용자 필터를 적용합니다. 대화·문서·결과 조회는 해당 API를 구현할 때 연결합니다.
+현재 대화·메시지·결과는 세션 사용자의 소유 범위로 제한합니다. 문서 조회는 M3에서 연결할 예정입니다.
 
 ### 개발 환경의 인증 제한
 

@@ -17,6 +17,14 @@
 
 ## 로컬 DB와 테스트
 
+전역 파이썬에 설치된 버전과 섞이지 않게 레포 전용 가상환경을 씁니다.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+```
+
 PostgreSQL 18과 pgvector가 필요합니다. `.env.example`을 `.env`로 복사하고 `app` 계정과 DB를 만든 뒤, DB 관리자 계정으로 확장을 한 번 켭니다.
 
 ```bash
@@ -38,7 +46,11 @@ psql -h localhost -U app -d app -1 -v ON_ERROR_STOP=1 -f db/schema.sql -f db/see
 
 - 접속 정보, 실제 테이블명·컬럼명, 지원자 데이터는 **커밋, PR, 이슈에 적지 않습니다.**
 - 실제 구조가 필요한 파일은 Git에서 제외되는 `private/`에 둡니다.
-- 앱은 회사 DB에 읽기 전용으로 접속합니다. `/api/status`의 `source_db`로 연결을 확인합니다.
+- 앱은 회사 DB에 읽기 전용으로 접속합니다. 연결은 다음 명령으로 확인합니다.
+
+```bash
+python -c "from dotenv import load_dotenv; load_dotenv(); from app import source_db; source_db.connect().close(); print('연결됨')"
+```
 
 ## 프로젝트 개요
 

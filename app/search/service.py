@@ -4,21 +4,7 @@ from app import source_db
 from app.first_search.contracts import Criteria, Evidence, Matches, Row, Unknown
 from app.search import builder, runner
 
-TYPES = {
-    "top_first_author_count": "paper",
-    "paper_count": "paper",
-    "degree": "degree",
-    "career": "career",
-}
-
-REASONS = {
-    "research_field": "모집 분야가 비어 있음",
-    "field_group": "모집 분야가 비어 있음",
-    "top_first_author_count": "논문의 학회, 저자 구분 또는 게재일을 확인할 수 없음",
-    "paper_count": "논문의 학술지 등급, 저자 구분 또는 게재일을 확인할 수 없음",
-    "degree": "학위 구분, 전공 또는 취득일을 확인할 수 없음",
-    "career": "직장 구분 또는 근무 기간을 확인할 수 없음",
-}
+TYPES = {**dict.fromkeys(builder.PAPER_FILTERS, "paper"), "degree": "degree", "career": "career"}
 
 
 class DatabaseSearch:

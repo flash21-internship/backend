@@ -11,6 +11,7 @@ from app.first_search.fixtures import (
     REFERENCES,
     field,
     group,
+    paper_field,
     signature,
 )
 
@@ -70,6 +71,8 @@ def evidence_by_application(case, ids):
     rows = {ref: [] for ref in case["apply_nos"]}
     for category, refs in case["evidence"].items():
         field_name, kind = EVIDENCE[category]
+        if category == "achievements":
+            field_name = paper_field(case["criteria"]["paper"])
         for ref in refs:
             owner, title = REFERENCES[ref]
             rows[owner].append(
@@ -133,7 +136,7 @@ class MockSearch:
         else:
             case = lookup(required, date)
             rows = evidence_by_application(case, ids)
-            # Both non-field conditions are unresolved for A05 and A10 in the combined fixture.
+            # Combined fixtures have both paper and degree unresolved for each unknown ID.
             missing.extend(
                 Unknown(
                     criterion_id=rule.id, application_id=ref, reason="모의 확인 불가"

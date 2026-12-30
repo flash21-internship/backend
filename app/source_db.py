@@ -5,6 +5,8 @@ from pathlib import Path
 
 import psycopg
 
+from app import search_limits
+
 # 검색 SQL이 사용할 수 있는 이름. 가상 데이터는 db/schema.sql, 원천 DB는 매핑 파일이 제공한다.
 TABLES = frozenset(
     {"applicants", "achievements", "degrees", "theses", "careers", "top_venues", "code_labels"}
@@ -13,7 +15,7 @@ TABLES = frozenset(
 
 def connect() -> psycopg.Connection:
     """읽기 전용으로 접속한다. 접속 정보는 각자의 .env에만 둔다."""
-    timeout = int(os.getenv("SEARCH_TIMEOUT_MS") or 5000)
+    timeout = search_limits.timeout_ms()
     return psycopg.connect(
         host=_env("SOURCE_DB_HOST"),
         port=_env("SOURCE_DB_PORT"),

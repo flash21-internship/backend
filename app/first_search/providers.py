@@ -2,6 +2,7 @@
 
 import os
 
+from app import search_limits
 from app.first_search.contracts import Extractor, SearchService
 from app.first_search.mocks import MockAI, MockSearch
 from app.first_search.service import FirstSearch
@@ -25,6 +26,8 @@ def build_first_search(extractor: Extractor | None = None) -> FirstSearch:
     if backend == "mock":
         search = MockSearch()
     elif backend == "database":
+        search_limits.max_rows()
+        search_limits.timeout_ms()
         search = database_search()
     else:
         raise ValueError("FIRST_SEARCH_BACKEND must be mock or database")

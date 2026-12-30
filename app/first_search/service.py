@@ -11,6 +11,7 @@ from app.first_search.contracts import (
     Criteria,
     Draft,
     Extractor,
+    Matches,
     SearchService,
 )
 
@@ -20,6 +21,10 @@ class StaleVersion(Exception):
 
 
 class InvalidAI(Exception):
+    pass
+
+
+class InvalidSearchResponse(Exception):
     pass
 
 
@@ -138,7 +143,13 @@ class FirstSearch:
                 {k: saved[k] for k in Criteria.model_fields}
             )
             try:
-                matches = self.search.search(criteria)
+                raw = self.search.search(criteria)
+                if isinstance(raw, Matches):
+                    raw = raw.model_dump()
+                matches = Matches.model_validate(raw)
+                validate_references(matches, criteria)
+            except ValidationError:
+                raise InvalidSearchResponse from None
             except TimeoutError:
                 raise SearchTimeout from None
             version = (state["candidate_version"] or 0) + 1
@@ -148,6 +159,18 @@ class FirstSearch:
 
 def result(owner, cid, rid, cursor, limit):
     return page(store.result(owner, cid, rid), cursor, limit)
+
+
+def validate_references(matches, criteria):
+    preferred = {rule.id for rule in criteria.preferred}
+    known = preferred | {rule.id for rule in criteria.required.rules()}
+    for item in matches.items:
+        if not set(item.matched_preferred) <= preferred or any(
+            e.criterion_id not in known for e in item.evidence
+        ):
+            raise InvalidSearchResponse
+    if any(issue.criterion_id not in known for issue in matches.unverifiable):
+        raise InvalidSearchResponse
 
 
 def page(row, cursor, limit):

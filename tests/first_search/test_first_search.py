@@ -46,11 +46,13 @@ from app.main import create_app
 def test_c_fixtures(question, ids, papers, unknown):
     criteria = Criteria.model_validate(MockAI().extract(question, date(2026, 12, 31)))
     matches = MockSearch().search(criteria)
-    assert {r.professor_id for r in matches.items} == ids
+    assert {r.application_id for r in matches.items} == {"a" + i for i in ids}
     assert {
         e.id for r in matches.items for e in r.evidence if e.type == "paper"
     } == papers
-    assert {u.professor_id for u in matches.unverifiable} == unknown
+    assert {u.application_id for u in matches.unverifiable} == {
+        "a" + i for i in unknown
+    }
 
 
 def login(client, name):
@@ -138,7 +140,7 @@ def test_workflow_and_replay(chat, database):
     assert (
         result["total"] == 3 and result["source"] == "mock" and result["label"] == "R1"
     )
-    assert [row["professor_id"] for row in result["items"]] == ["1", "5"]
+    assert [row["application_id"] for row in result["items"]] == ["a1", "a5"]
     assert result["items"][0]["matched_preferred"] == ["p"]
     assert result["items"][0]["evidence"]
     assert send(c, path + "/search", SEARCH, "run").json() == result
@@ -151,7 +153,7 @@ def test_workflow_and_replay(chat, database):
     url = f"{path}/results/{rid}"
     page = c.get(url, params={"cursor": result["next_cursor"]}).json()
     assert page["total"] == 3 and page["next_cursor"] is None
-    assert [row["professor_id"] for row in page["items"]] == ["7"]
+    assert [row["application_id"] for row in page["items"]] == ["a7"]
     assert c.get(url, params={"cursor": "wrong"}).status_code == 422
     create_user("bob", "Bob", "test-only")
     login(c, "bob")
@@ -273,12 +275,12 @@ def test_nested_alternatives_and_missing_dates():
     )
     criteria = Criteria.model_validate(MockAI().extract(question, date(2026, 12, 31)))
     results = MockSearch().search(criteria)
-    assert [r.professor_id for r in results.items] == ["1", "2"]
-    assert {u.professor_id for u in results.unverifiable} == {"4", "5"}
+    assert [r.application_id for r in results.items] == ["a1", "a2"]
+    assert {u.application_id for u in results.unverifiable} == {"a4", "a5"}
     earlier = MockSearch().search(
         criteria.model_copy(update={"as_of": date(2023, 12, 31)})
     )
-    assert {u.professor_id for u in earlier.unverifiable} == {"5"}
+    assert {u.application_id for u in earlier.unverifiable} == {"a5"}
 
 
 def test_replace_required_and_cancel_next_draft(chat):
@@ -306,9 +308,81 @@ def test_replace_required_and_cancel_next_draft(chat):
     assert updated["unverifiable"][0]["criterion_id"] == "k2"
     assert send(c, url + "/confirm", {**sel, "revision": 2}).status_code == 200
     result = send(c, path + "/search", SEARCH).json()
-    assert [r["professor_id"] for r in result["items"]] == ["2", "4"]
+    assert [r["application_id"] for r in result["items"]] == ["a2", "a4"]
     assert result["unverifiable"] == updated["unverifiable"]
     confirmed = c.get(url).json()["confirmed"]
     assert send(c, url + "/cancel", propose(c, path)).status_code == 204
     assert c.get(url).json() == {"draft": None, "confirmed": confirmed}
     assert c.get(path).json()["active_result_id"] == result["result_id"]
+
+
+def test_malformed_result_never_saved_or_cached(chat, database, monkeypatch):
+    c, path, _ = chat
+    assert send(c, path + "/criteria/confirm", propose(c, path)).status_code == 200
+    search = MockSearch()
+    c.app.dependency_overrides[services] = lambda: FirstSearch(MockAI(), search)
+    row = {
+        "application_id": "0001",
+        "matched_preferred": [],
+        "evidence": [
+            {"id": "e1", "title": "분야", "type": "profile", "criterion_id": "k1"}
+        ],
+    }
+    for bad in [
+        [row, row],
+        [{**row, "name": "private"}],
+        [{**row, "application_id": ""}],
+        [{**row, "evidence": [{**row["evidence"][0], "criterion_id": "wrong"}]}],
+        [{**row, "matched_preferred": ["k1"]}],
+    ]:
+        with monkeypatch.context() as m:
+            m.setattr(search, "search", lambda _: {"items": bad, "unverifiable": []})
+            response = send(c, path + "/search", SEARCH, "same")
+            assert response.status_code == 502
+            assert response.json()["error"]["code"] == "INVALID_SEARCH_RESPONSE"
+            assert "private" not in response.text
+    assert c.get(path).json()["active_result_id"] is None
+    assert database.execute("SELECT count(*) FROM app.initial_results").fetchone() == (
+        0,
+    )
+    monkeypatch.setattr(
+        search, "search", lambda _: {"items": [row], "unverifiable": []}
+    )
+    response = send(c, path + "/search", SEARCH, "same")
+    assert response.status_code == 201
+    result = response.json()
+    assert result["items"][0]["application_id"] == "0001"
+    assert send(c, path + "/search", SEARCH, "same").json() == result
+    assert c.get(path + "/results/" + result["result_id"]).json() == result
+
+
+def test_legacy_mock_pages_and_replays_are_redacted(chat, database):
+    from psycopg.types.json import Jsonb
+
+    c, path, _ = chat
+    assert send(c, path + "/criteria/confirm", propose(c, path)).status_code == 200
+    result = send(c, path + "/search", SEARCH, "first").json()
+    stored = database.execute("SELECT matches FROM app.initial_results").fetchone()[0]
+    for document in (stored, result):
+        for item in document["items"]:
+            item["professor_id"] = item.pop("application_id")
+            item["name"] = "old-placeholder"
+        document["unverifiable"] = [
+            {"criterion_id": "k1", "reason": "missing", "professor_id": "9"}
+        ]
+    database.execute("UPDATE app.initial_results SET matches=%s", (Jsonb(stored),))
+    database.execute(
+        "UPDATE app.criteria_requests SET response=%s WHERE operation='search'",
+        (Jsonb(result),),
+    )
+    for response, expected_status in (
+        (c.get(path + "/results/" + result["result_id"]), 200),
+        (send(c, path + "/search", SEARCH, "first"), 201),
+    ):
+        assert response.status_code == expected_status
+        assert (
+            "old-placeholder" not in response.text
+            and "professor_id" not in response.text
+        )
+        assert response.json()["items"][0]["application_id"].startswith("legacy-mock-")
+        assert response.json()["unverifiable"][0]["application_id"] == "legacy-mock-9"

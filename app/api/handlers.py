@@ -6,8 +6,19 @@ from app.api.errors import ErrorDetail, error_response
 from app.conversations import repository as db
 from app.first_search import service as flow
 from app.first_search.contracts import SearchRejected
+from app.first_search.mocks import UnsupportedExample
 
 ERRORS = {
+    UnsupportedExample: (
+        422,
+        "MOCK_NOT_CONFIGURED",
+        "등록된 모의 검색 예시가 없습니다.",
+    ),
+    flow.InvalidSearchResponse: (
+        502,
+        "INVALID_SEARCH_RESPONSE",
+        "검색 결과 형식을 확인할 수 없습니다.",
+    ),
     flow.InvalidAI: (502, "INVALID_AI_RESPONSE", "AI 조건 응답을 확인할 수 없습니다."),
     flow.AITimeout: (504, "AI_TIMEOUT", "조건 추출 시간이 초과되었습니다."),
     flow.SearchTimeout: (504, "SEARCH_TIMEOUT", "검색 시간이 초과되었습니다."),

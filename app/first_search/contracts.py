@@ -83,10 +83,15 @@ class Criteria(Contract):
         return self
 
 
+ApplicationId = Annotated[
+    str, Field(strict=True, min_length=1, max_length=128, pattern=r"^[^\s\x00]+$")
+]
+
+
 class Unknown(Contract):
     criterion_id: str
     reason: str
-    professor_id: str | None = None
+    application_id: ApplicationId | None = None
 
 
 class Draft(Criteria):
@@ -136,9 +141,8 @@ class Evidence(Contract):
 
 
 class Row(Contract):
-    professor_id: str
-    name: str
-    research_field: str
+    application_id: ApplicationId
+    research_field: str | None = None
     evidence: list[Evidence] = Field(min_length=1)
     matched_preferred: list[str]
 
@@ -146,6 +150,12 @@ class Row(Contract):
 class Matches(Contract):
     items: list[Row]
     unverifiable: list[Unknown]
+
+    @model_validator(mode="after")
+    def unique_rows(self):
+        if len({r.application_id for r in self.items}) != len(self.items):
+            raise ValueError("Duplicate application_id")
+        return self
 
 
 class Extractor(Protocol):

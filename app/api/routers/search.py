@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
+from pydantic import model_validator
 
 from app.api.dependencies.conversations import CSRF_DOC, Key, Limit, Owner, Services
 from app.api.errors import ErrorResponse
@@ -21,7 +22,7 @@ router = APIRouter(
     tags=["조건 및 첫 검색"],
     responses={
         status: {"model": ErrorResponse}
-        for status in (401, 403, 404, 409, 422, 503, 504)
+        for status in (401, 403, 404, 409, 422, 502, 503, 504)
     },
 )
 
@@ -46,6 +47,27 @@ class Result(Matches):
     base_result_id: UUID | None
     total: int
     next_cursor: str | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_mock(cls, data):
+        # Old JSONB pages and idempotency responses used synthetic professor IDs.
+        # Keep their identifiers scoped to the old mock, never as live application IDs.
+        if not isinstance(data, dict) or data.get("source") != "mock":
+            return data
+        data = dict(data)
+        for section in ("items", "unverifiable"):
+            records = []
+            for row in data.get(section, []):
+                if isinstance(row, dict) and "professor_id" in row:
+                    row = dict(row)
+                    ref = row.pop("professor_id")
+                    row.pop("name", None)
+                    if ref is not None:
+                        row.setdefault("application_id", f"legacy-mock-{ref}")
+                records.append(row)
+            data[section] = records
+        return data
 
 
 @router.get("/criteria", response_model=Current, summary="조건 초안과 확정본 조회")

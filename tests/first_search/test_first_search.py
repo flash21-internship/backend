@@ -8,7 +8,12 @@ from fastapi.testclient import TestClient
 from app.api.dependencies.conversations import services
 from app.auth.postgres import create_user
 from app.conversations import repository as db
-from app.first_search.contracts import Criteria, Search, SearchRejected
+from app.first_search.contracts import (
+    Criteria,
+    Search,
+    SearchRejected,
+    SearchUnavailable,
+)
 from app.first_search.mocks import MockAI, MockSearch, UnsupportedExample
 from app.first_search.service import FirstSearch
 from app.main import create_app
@@ -198,6 +203,7 @@ def test_errors_and_recovery(chat, monkeypatch):
     for error, code in [
         (TimeoutError(), "SEARCH_TIMEOUT"),
         (SearchRejected(), "SQL_REJECTED"),
+        (SearchUnavailable(), "SEARCH_UNAVAILABLE"),
     ]:
         with monkeypatch.context() as m:
             m.setattr(search, "search", fail(error))

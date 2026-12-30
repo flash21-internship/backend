@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app import source_db
 from app.api.dependencies.conversations import services
-from app.first_search.contracts import Criteria, SearchRejected
+from app.first_search.contracts import Criteria, SearchRejected, SearchUnavailable
 from app.first_search.mocks import MockAI
 from app.first_search.service import FirstSearch, validate_references
 from app.main import create_app
@@ -117,6 +117,23 @@ def test_timeout(local_source, monkeypatch):
     monkeypatch.setattr(runner.guard, "check", lambda sql: sql)  # 검사를 통과했다고 가정한다.
     with pytest.raises(TimeoutError):
         runner.fetch("SELECT pg_sleep(5)")
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [("PORT", "1"), ("HOST", ""), ("MAPPING", "/없는/파일.sql")],
+    ids=["연결 실패", "접속 정보 없음", "매핑 파일 없음"],
+)
+def test_unavailable_source_is_distinguished(local_source, monkeypatch, name, value):
+    monkeypatch.setenv(f"SOURCE_DB_{name}", value)
+    with pytest.raises(SearchUnavailable):
+        runner.fetch("SELECT apply_no FROM applicants")
+
+
+def test_connection_lost_during_search(local_source, monkeypatch):
+    monkeypatch.setattr(runner.guard, "check", lambda sql: sql)  # 검사를 통과했다고 가정한다.
+    with pytest.raises(SearchUnavailable):
+        runner.fetch("SELECT pg_terminate_backend(pg_backend_pid())")
 
 
 def test_guard_runs_before_connecting():

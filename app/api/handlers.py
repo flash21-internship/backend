@@ -5,7 +5,7 @@ from fastapi import Request
 from app.api.errors import ErrorDetail, error_response
 from app.conversations import repository as db
 from app.first_search import service as flow
-from app.first_search.contracts import SearchRejected
+from app.first_search.contracts import SearchRejected, SearchUnavailable
 from app.first_search.mocks import UnsupportedExample
 
 ERRORS = {
@@ -30,6 +30,11 @@ ERRORS = {
         "확인 불가한 필수 조건을 수정해 주세요.",
     ),
     SearchRejected: (422, "SQL_REJECTED", "검색 조건을 다시 확인해 주세요."),
+    SearchUnavailable: (
+        503,
+        "SEARCH_UNAVAILABLE",
+        "지원자 검색 DB에 연결할 수 없습니다.",
+    ),
     db.NotFound: (404, "NOT_FOUND", "요청한 항목을 찾을 수 없습니다."),
     db.InvalidCursor: (422, "INVALID_INPUT", "목록의 커서를 확인해 주세요."),
     db.KeyConflict: (
@@ -61,6 +66,7 @@ async def conversation_error(request: Request, exc: Exception):
                     db.StorageUnavailable,
                     flow.AITimeout,
                     flow.SearchTimeout,
+                    SearchUnavailable,
                 ),
             ),
         ),

@@ -8,10 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import source_db
-from app.api.dependencies.conversations import services
 from app.first_search.contracts import Criteria, SearchRejected, SearchUnavailable
-from app.first_search.mocks import MockAI
-from app.first_search.service import FirstSearch, validate_references
+from app.first_search.service import validate_references
 from app.main import create_app
 from app.search import runner
 from app.search.service import DatabaseSearch
@@ -162,11 +160,11 @@ def test_reader_cannot_see_accounts_or_write(database):
 
 
 @pytest.mark.parametrize("expected", EXPECTED, ids=lambda case: case["id"])
-def test_m1_question_to_result(database, local_source, expected):
+def test_m1_question_to_result(database, local_source, monkeypatch, expected):
     """M1: 질문 입력 → 조건 확정 → SQL 조회 → 결과와 근거 반환을 HTTP로 확인한다."""
     load(database)
+    monkeypatch.setenv("FIRST_SEARCH_BACKEND", "database")
     app = create_app()
-    app.dependency_overrides[services] = lambda: FirstSearch(MockAI(), DatabaseSearch())
     origin = "https://test.example"
     with TestClient(app, base_url=origin, headers={"Origin": origin}) as client:
 
@@ -185,6 +183,7 @@ def test_m1_question_to_result(database, local_source, expected):
         page = post(path + "/search", search_body, 201)
 
         items = page["items"]
+        assert page["source"] == "database"
         assert page["total"] == len(expected["apply_nos"])
         while page["next_cursor"]:
             url = f"{path}/results/{page['result_id']}"

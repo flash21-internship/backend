@@ -238,5 +238,42 @@ def test_m1_question_to_result(database, local_source, monkeypatch, question_id,
             for item in items for e in item["evidence"] if e["type"] == kind
         )
         assert found == sorted((owners[ref], rules[field], ref) for ref in refs)
+    assert page["unverifiable_total"] == len(expected["unknown_apply_nos"])
+    if answer_id == "paper-2y-and-cs-phd":
+        assert sorted((u["application_id"], u["criterion_id"]) for u in page["unverifiable"]) == [
+            (ref, key) for ref in ("A05", "A10") for key in ("k1", "k2")
+        ]
     # 한 지원서에 확인 불가한 조건이 여러 개일 수 있다.
     assert sorted({u["application_id"] for u in page["unverifiable"]}) == expected["unknown_apply_nos"]
+
+
+def test_only_matching_applications_use_limit(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MAX_ROWS", "2")
+    matches = search(db, criteria(ROBOTICS, PAPER))
+    assert [r.application_id for r in matches.items] == ["A02", "A09"]
+    assert unknown(matches) == {("p", "A04")}
+    monkeypatch.setenv("SEARCH_MAX_ROWS", "1")
+    with pytest.raises(SearchRejected):
+        search(db, criteria(ROBOTICS, PAPER))
+
+
+def test_field_or_sci_does_not_drop_undecided_applications(db, monkeypatch):
+    monkeypatch.setenv("SEARCH_MAX_ROWS", "3")
+    matches = search(db, criteria(ROBOTICS, SCI, op="or"))
+    assert [r.application_id for r in matches.items] == ["A02", "A04", "A09"]
+    assert unknown(matches) == {("s", f"A{n:02}") for n in (1, 3, 5, 6, 7, 8, 10)}
+
+def test_default_limit_excludes_unknown_applications(db):
+    # The fixture already includes three matching robotics applications.
+    db.execute("""
+        INSERT INTO applicants (apply_no, field_code)
+        SELECT 'M' || n, 'F2' FROM generate_series(1, 4996) n
+    """)
+    db.execute("INSERT INTO applicants (apply_no) VALUES ('U1'), ('U2')")
+    for size in (4999, 5000):
+        matches = search(db, criteria(ROBOTICS))
+        assert len(matches.items) == size
+        assert unknown(matches) == {("f", "U1"), ("f", "U2")}
+        db.execute("INSERT INTO applicants (apply_no, field_code) VALUES (%s, 'F2')", (f"X{size}",))
+    with pytest.raises(SearchRejected):
+        search(db, criteria(ROBOTICS))

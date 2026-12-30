@@ -19,9 +19,19 @@ class UnsupportedExample(Exception):
     """No canned response for this combination of conditions."""
 
 
+ROBOTICS_OR_SCI = Group(
+    op="or",
+    items=[
+        dict(field("로봇"), id="k1"),
+        dict(field="sci_paper_count", operator="gte", value=1, id="k2"),
+    ],
+)
+
+
 # Keep existing demo prompts working with the same application IDs as C.
 PROMPTS = {
     **EXAMPLES,
+    "로봇 분야 또는 SCI 논문이 있는 지원자": ROBOTICS_OR_SCI,
     **{
         q.removesuffix("지원자") + "교수": g
         for q, g in EXAMPLES.items()
@@ -97,8 +107,23 @@ class MockSearch:
         rules = list(required.rules())
         ids = {rule.field: rule.id for rule in rules}
         date = criteria.as_of.isoformat()
-        missing = self.unavailable(criteria)
-        if (
+        preferred_ids = {rule.id for rule in criteria.preferred}
+        missing = [
+            u for u in self.unavailable(criteria) if u.criterion_id in preferred_ids
+        ]
+        if signature(required) == signature(ROBOTICS_OR_SCI):
+            rows = profile_rows(rules[0])
+            missing.extend(
+                Unknown(
+                    criterion_id=rules[1].id,
+                    application_id=ref,
+                    reason="SCI 계열 인정 기준이 정해지지 않음",
+                )
+                for ref in sorted(
+                    ref for refs in FIELDS.values() for ref in refs if ref not in rows
+                )
+            )
+        elif (
             required.op == "and"
             and len(required.items) == 1
             and not isinstance(required.items[0], Group)
@@ -108,13 +133,14 @@ class MockSearch:
         else:
             case = lookup(required, date)
             rows = evidence_by_application(case, ids)
-            # One entry per unresolved application, anchored to the first non-field rule.
-            anchor = next(r.id for r in rules if r.field != "research_field")
+            # Both non-field conditions are unresolved for A05 and A10 in the combined fixture.
             missing.extend(
                 Unknown(
-                    criterion_id=anchor, application_id=ref, reason="모의 확인 불가"
+                    criterion_id=rule.id, application_id=ref, reason="모의 확인 불가"
                 )
                 for ref in case["unknown_apply_nos"]
+                for rule in rules
+                if rule.field != "research_field"
             )
 
         preferred = {}

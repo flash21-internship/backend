@@ -1,7 +1,7 @@
 """검사한 SQL을 원천 DB에서 읽기 전용으로 실행한다."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 
 import psycopg
@@ -16,18 +16,35 @@ Connect = Callable[[], AbstractContextManager[psycopg.Connection]]
 
 
 def fetch(sql: str, params: dict | None = None, connect: Connect = source_db.connect) -> list[dict]:
-    """전체 결과를 반환한다. 최대 행 수를 넘으면 일부만 돌려주지 않고 거부한다.
+    """일반 SQL은 모든 반환 행을 제한한다."""
+    return list(_read(sql, params, connect, candidates_only=False))
 
-    페이지는 대화 쪽에서 나눈다. 여기서 자르면 첫 페이지가 전체 후보로 저장될 수 있다.
-    """
-    # 하위 쿼리의 ORDER BY 순서는 바깥에 정렬이나 조인이 없으면 PostgreSQL에서 유지된다.
+
+def candidates(sql: str, params: dict, connect: Connect) -> Iterator[dict]:
+    """조립한 검색 SQL에서 충족한 지원서만 한도에 포함한다."""
+    return _read(sql, params, connect, candidates_only=True)
+
+
+def _read(sql, params, connect, *, candidates_only):
     checked = guard.check(sql)
     try:
         limit = search_limits.max_rows()
-        query = f"SELECT * FROM ({checked}) AS q LIMIT {limit + 1}"
+        if candidates_only:
+            # Read matches first so an over-limit search stops before unresolved rows.
+            query = f"SELECT * FROM ({checked}) AS q ORDER BY verdict DESC NULLS LAST, apply_no"
+        else:
+            query = f"SELECT * FROM ({checked}) AS q LIMIT {limit + 1}"
         query = source_db.apply_mapping(query, bool(params))
-        with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
-            rows = cur.execute(query, params or None).fetchall()
+        name = "search_candidates" if candidates_only else ""
+        with connect() as conn, conn.cursor(name=name, row_factory=dict_row) as cur:
+            cur.execute(query, params or None)
+            count = 0
+            for row in cur:
+                if not candidates_only or row["verdict"]:
+                    count += 1
+                    if count > limit:
+                        raise SearchRejected("결과가 너무 많습니다. 조건을 좁혀 주세요.")
+                yield row
     except psycopg.errors.QueryCanceled:
         raise TimeoutError("검색 시간이 초과되었습니다.") from None
     except (psycopg.ProgrammingError, psycopg.DataError) as exc:
@@ -41,6 +58,3 @@ def fetch(sql: str, params: dict | None = None, connect: Connect = source_db.con
     except (RuntimeError, OSError) as exc:  # 접속 정보가 비었거나 매핑 파일을 읽을 수 없음
         logger.error("search database not configured: %s", exc)
         raise SearchUnavailable from None
-    if len(rows) > limit:
-        raise SearchRejected("결과가 너무 많습니다. 조건을 좁혀 주세요.")
-    return rows

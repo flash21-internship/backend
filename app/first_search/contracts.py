@@ -77,6 +77,15 @@ class Group(Contract):
     op: Literal["and", "or"]
     items: list[Rule | Group] = Field(min_length=1, max_length=20)
 
+    def can_match(self, unavailable: set[str]) -> bool:
+        combine = all if self.op == "and" else any
+        return combine(
+            item.can_match(unavailable)
+            if isinstance(item, Group)
+            else item.id not in unavailable
+            for item in self.items
+        )
+
     def rules(self, depth=1):
         if depth > 4:
             raise ValueError("Too many nested groups")

@@ -40,9 +40,9 @@ def client(monkeypatch, accounts):
     owners = {"c1": "u1", "c2": "u2", "c3": "u1"}
     parents = {"d1": "c1", "r1": "c1", "d2": "c2", "r2": "c2", "d3": "c3", "r3": "c3"}
 
-    @app.get("/api/conversations/{cid}")
-    @app.get("/api/conversations/{cid}/documents/{rid}")
-    @app.get("/api/conversations/{cid}/results/{rid}")
+    @app.get("/api/test-conversations/{cid}")
+    @app.get("/api/test-conversations/{cid}/documents/{rid}")
+    @app.get("/api/test-conversations/{cid}/results/{rid}")
     def resource(cid: str, session: CurrentSession, rid: str | None = None):
         parent = parents.get(rid, "") if rid else cid
         require_owner(
@@ -134,7 +134,7 @@ def test_rotation_and_expiry(client, monkeypatch):
 
 
 def test_isolation(client):
-    root = "/api/conversations/"
+    root = "/api/test-conversations/"
     assert client.get(root + "c1").status_code == 401
     login(client)
     for path in ["c1", "c1/documents/d1", "c1/results/r1"]:

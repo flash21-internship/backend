@@ -33,9 +33,10 @@ def connection():
 
 
 def migrate():
-    sql = Path(__file__).with_name("migrations").joinpath("001_auth.sql").read_text()
+    directory = Path(__file__).with_name("migrations")
     with connection() as conn:
-        conn.execute(sql)
+        for name in ("001_auth.sql", "002_conversations.sql"):
+            conn.execute((directory / name).read_text(encoding="utf-8"))
 
 
 def create_user(username: str, display_name: str, password: str):

@@ -1,42 +1,16 @@
 """Opt in with AUTH_TEST_POSTGRES=1 and a disposable PostgreSQL cluster."""
 
-import os
 from concurrent.futures import ThreadPoolExecutor
-from uuid import uuid4
 
-import psycopg
-import pytest
 from fastapi.testclient import TestClient
-from psycopg import sql
 
 from app.auth import MAX_SESSIONS, AuthService
-from app.auth_db import PostgresStore, create_user, migrate
+from app.auth_db import PostgresStore, create_user
 from app.login_limits import PER_USERNAME, LoginLimited
 from app.main import create_app
 
 ORIGIN = "https://test.example"
 LOGIN = {"username": "alice", "password": "test-only"}
-
-
-@pytest.fixture
-def database(monkeypatch):
-    if os.getenv("AUTH_TEST_POSTGRES") != "1":
-        pytest.skip("requires AUTH_TEST_POSTGRES=1")
-    name = "test_auth_" + uuid4().hex
-    identifier = sql.Identifier(name)
-    with psycopg.connect(autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(identifier))
-        try:
-            monkeypatch.setenv("PGDATABASE", name)
-            monkeypatch.setenv("AUTH_ORIGIN", ORIGIN)
-            monkeypatch.delenv("AUTH_BACKEND", raising=False)
-            migrate()
-            create_user("alice", "Alice", LOGIN["password"])
-            migrate()
-            with psycopg.connect(autocommit=True) as conn:
-                yield conn
-        finally:
-            admin.execute(sql.SQL("DROP DATABASE {}").format(identifier))
 
 
 def browser():

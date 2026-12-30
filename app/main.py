@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 
 from app.api import errors
-from app.api.routers import auth, health
+from app.api.routers import auth, conversations, health
 from app.auth import AuthService
 from app.auth_db import AuthUnavailable
 
@@ -50,7 +50,7 @@ def create_app() -> FastAPI:
             )
             raise
         response.headers[errors.REQUEST_ID] = request.state.request_id
-        if request.url.path.startswith("/api/auth/"):
+        if request.scope["path"].startswith(("/api/auth/", "/api/conversations")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -77,6 +77,9 @@ def create_app() -> FastAPI:
             422: {"model": errors.ErrorResponse},
         },
     )
+    for error in conversations.ERRORS:
+        app.add_exception_handler(error, conversations.conversation_error)
+    app.include_router(conversations.router, prefix="/api")
     return app
 
 

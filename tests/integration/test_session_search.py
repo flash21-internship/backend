@@ -24,7 +24,7 @@ def test_restart_replay_and_account_revocation(database):
         path = "/api/conversations/" + created.json()["conversation_id"]
         message = client.post(
             path + "/messages",
-            json={"content": "인공지능 분야 교수를 찾아줘."},
+            json={"content": "컴퓨터공학 박사학위 소지자", "as_of": "2026-12-31"},
             headers={"Idempotency-Key": "question"},
         )
         assert message.status_code == 201
@@ -63,7 +63,8 @@ def test_restart_replay_and_account_revocation(database):
         assert replay.json() == result
         url = path + "/results/" + result["result_id"]
         page = client.get(url, params={"cursor": result["next_cursor"]})
-        assert page.status_code == 200 and len(page.json()["items"]) == 1
+        assert page.status_code == 200
+        assert [r["application_id"] for r in page.json()["items"]] == ["A09"]
         database.execute(
             "UPDATE app.users SET is_active=false WHERE id=%s", (identity["user_id"],)
         )

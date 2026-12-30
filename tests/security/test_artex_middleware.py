@@ -32,7 +32,7 @@ def _make_client(**env_overrides) -> TestClient:
     return TestClient(app, raise_server_exceptions=False, **env_overrides)
 
 
-def test_decoy_probe_returns_404_and_auto_blocks_ip():
+def test_decoy_probe_and_encoded_decoy_return_404_and_auto_block_ip():
     with _make_client() as client:
         first = client.get("/.env")
         assert first.status_code == 404
@@ -51,6 +51,12 @@ def test_decoy_probe_returns_404_and_auto_blocks_ip():
         third = client.get("/api/status")
         assert third.status_code == 403
         assert third.json() == second.json()
+
+    # Percent-encoded decoy variants cannot bypass the decoy trap
+    for encoded in ("/.%65nv", "/%77p-login.php"):
+        with _make_client() as client:
+            assert client.get(encoded).status_code == 404
+            assert client.get("/api/health").status_code == 403
 
 
 def test_nemesiis_xp_header_webshells_and_framework_uas():
@@ -82,6 +88,9 @@ def test_nemesiis_xp_header_webshells_and_framework_uas():
 
 def test_traversal_waf_evasion_smuggling_hpp_and_content_length():
     with _make_client() as client:
+        # Legitimate query values containing encoded slashes or dots are allowed
+        assert client.get("/api/health?q=AI%2FML").status_code == 200
+        assert client.get("/api/health?q=a..b").status_code == 200
         assert client.get("/api/health?p=..%252fetc/passwd").status_code == 400
         assert client.get("/%2e%2e/etc/passwd").status_code == 400
         assert client.get("/api/health?limit=1&limit=100").status_code == 400
@@ -250,7 +259,7 @@ def test_sse_stream_slot_held_for_full_stream_lifetime(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_404_burst_and_ua_rotation_auto_block(monkeypatch):
+def test_404_burst_and_ua_rotation_throttle(monkeypatch):
     monkeypatch.setenv("ARTEX_PROBE_BURST_LIMIT", "3")
     with _make_client() as client:
         assert client.get("/api/nope-1").status_code == 404
@@ -260,7 +269,19 @@ def test_404_burst_and_ua_rotation_auto_block(monkeypatch):
         assert blocked.status_code == 403
         assert blocked.headers["retry-after"] == "3600"
 
+    # Default (opt-in = 0) does not lock out shared NAT/proxy IPs on UA diversity
     monkeypatch.delenv("ARTEX_PROBE_BURST_LIMIT", raising=False)
+    monkeypatch.delenv("ARTEX_MAX_DISTINCT_UAS_PER_IP", raising=False)
+    with _make_client() as client:
+        for i in range(6):
+            assert (
+                client.get(
+                    "/api/health", headers={"User-Agent": f"Browser-{i}"}
+                ).status_code
+                == 200
+            )
+
+    # When opted in, UA rotation throttles with 429 WITHOUT banning subsequent requests
     monkeypatch.setenv("ARTEX_MAX_DISTINCT_UAS_PER_IP", "4")
     with _make_client() as client:
         for i in range(3):
@@ -271,9 +292,14 @@ def test_404_burst_and_ua_rotation_auto_block(monkeypatch):
         rotated = client.get("/api/health", headers={"User-Agent": "UA-3"})
         assert rotated.status_code == 429
         assert rotated.headers["retry-after"] == "3600"
+        assert (
+            client.get("/api/health", headers={"User-Agent": "UA-3"}).status_code == 200
+        )
 
 
-def test_host_allowlist_trust_proxy_login_peer_no_store_and_disable_docs(monkeypatch):
+def test_host_allowlist_trust_proxy_hops_xff_warning_login_peer_no_store_and_disable_docs(
+    monkeypatch, caplog
+):
     monkeypatch.setenv("ARTEX_ALLOWED_HOSTS", "allowed.example")
     with _make_client(base_url="https://allowed.example") as client:
         assert client.get("/api/health").status_code == 200
@@ -284,38 +310,47 @@ def test_host_allowlist_trust_proxy_login_peer_no_store_and_disable_docs(monkeyp
 
     monkeypatch.delenv("ARTEX_ALLOWED_HOSTS", raising=False)
     monkeypatch.setenv("ARTEX_TRUST_PROXY", "0")
-    with _make_client() as client:
-        assert (
-            client.get("/.env", headers={"X-Forwarded-For": "198.51.100.9"}).status_code
-            == 404
-        )
-        assert (
-            client.get(
-                "/api/health", headers={"X-Forwarded-For": "198.51.100.10"}
-            ).status_code
-            == 403
-        )
+    with caplog.at_level("WARNING", logger="app.security.middleware"):
+        with _make_client() as client:
+            assert (
+                client.get(
+                    "/.env", headers={"X-Forwarded-For": "198.51.100.9"}
+                ).status_code
+                == 404
+            )
+            assert (
+                client.get(
+                    "/api/health", headers={"X-Forwarded-For": "198.51.100.10"}
+                ).status_code
+                == 403
+            )
+    assert any("ARTEX_TRUST_PROXY=0" in rec.message for rec in caplog.records)
 
     monkeypatch.setenv("ARTEX_TRUST_PROXY", "1")
+    monkeypatch.setenv("ARTEX_TRUSTED_PROXY_HOPS", "2")
     with _make_client() as client:
         assert (
             client.get(
-                "/.env", headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.50"}
+                "/.env",
+                headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.50, 10.0.0.5"},
             ).status_code
             == 404
         )
         assert (
             client.get(
-                "/api/health", headers={"X-Forwarded-For": "2.2.2.2, 203.0.113.50"}
+                "/api/health",
+                headers={"X-Forwarded-For": "2.2.2.2, 203.0.113.50, 10.0.0.6"},
             ).status_code
             == 403
         )
         assert (
             client.get(
-                "/api/health", headers={"X-Forwarded-For": "203.0.113.51"}
+                "/api/health",
+                headers={"X-Forwarded-For": "203.0.113.51, 10.0.0.5"},
             ).status_code
             == 200
         )
+    monkeypatch.delenv("ARTEX_TRUSTED_PROXY_HOPS", raising=False)
 
     # Verify /api/auth/login uses proxied peer IP when ARTEX_TRUST_PROXY=1
     origin = "https://demo.example"

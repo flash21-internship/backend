@@ -1,12 +1,14 @@
-"""FastAPI/Starlette middleware integration for ``ArtexGuard``."""
+"""FastAPI/Starlette pure-ASGI middleware integration for ``ArtexGuard``."""
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 
 from app.security.artex_guard import (
     ArtexGuard,
@@ -18,6 +20,12 @@ from app.security.artex_guard import (
 
 DEFAULT_MAX_BODY_BYTES = 65_536
 DEFAULT_UPLOAD_MAX_BODY_BYTES = 20 * 1024 * 1024
+
+_WEBSHELL_RE = re.compile(r"(?i)(?:inject_memshell\.aspx|/w[0-9a-f]{8}\.aspx(?:\?|$))")
+
+
+class PayloadTooLargeError(Exception):
+    """Raised when a streamed/chunked request body exceeds the configured byte limit."""
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -119,6 +127,19 @@ def docs_disabled_from_env() -> bool:
     return _env_bool("ARTEX_DISABLE_DOCS", False)
 
 
+def _extract_client_ip_from_scope(
+    scope: dict, headers_dict: dict[str, str], *, trust_proxy: bool = False
+) -> str:
+    if trust_proxy:
+        xff = headers_dict.get("x-forwarded-for", "")
+        hops = [part.strip() for part in xff.split(",") if part.strip()]
+        if hops:
+            return normalize_ip(hops[-1])
+    client = scope.get("client")
+    peer = client[0] if client else ""
+    return normalize_ip(peer)
+
+
 def extract_client_ip(request: Request, *, trust_proxy: bool = False) -> str:
     """Resolve canonical client IP without trusting spoofable X-Forwarded-For by default.
 
@@ -135,14 +156,13 @@ def extract_client_ip(request: Request, *, trust_proxy: bool = False) -> str:
     return normalize_ip(peer)
 
 
-def raw_request_target(request: Request) -> str:
-    """Return raw ASGI path + query string before Starlette URL normalization."""
-    raw_path_bytes = request.scope.get("raw_path")
+def _raw_target_from_scope(scope: dict) -> str:
+    raw_path_bytes = scope.get("raw_path")
     if isinstance(raw_path_bytes, (bytes, bytearray)) and raw_path_bytes:
         raw_path = raw_path_bytes.decode("latin-1")
     else:
-        raw_path = str(request.scope.get("path", "/"))
-    qs_bytes = request.scope.get("query_string", b"")
+        raw_path = str(scope.get("path", "/"))
+    qs_bytes = scope.get("query_string", b"")
     qs = (
         qs_bytes.decode("latin-1")
         if isinstance(qs_bytes, (bytes, bytearray))
@@ -151,16 +171,24 @@ def raw_request_target(request: Request) -> str:
     return f"{raw_path}?{qs}" if qs else raw_path
 
 
-def _scope_headers_dict(request: Request) -> dict[str, str]:
+def raw_request_target(request: Request) -> str:
+    """Return raw ASGI path + query string before Starlette URL normalization."""
+    return _raw_target_from_scope(request.scope)
+
+
+def _scope_headers(scope: dict) -> tuple[dict[str, str], list[str]]:
     headers: dict[str, str] = {}
-    for raw_k, raw_v in request.scope.get("headers", ()):
+    cl_values: list[str] = []
+    for raw_k, raw_v in scope.get("headers", ()):
         key = raw_k.decode("latin-1").strip().lower()
         val = raw_v.decode("latin-1")
+        if key == "content-length":
+            cl_values.append(val)
         if key in headers:
             headers[key] = f"{headers[key]}, {val}"
         else:
             headers[key] = val
-    return headers
+    return headers, cl_values
 
 
 def _guard_json_response(
@@ -175,6 +203,8 @@ def _guard_json_response(
     out_headers = {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
         **(headers or {}),
     }
     return JSONResponse(
@@ -194,13 +224,133 @@ def _is_stream_path(path_only: str) -> bool:
     return path_only == "/events" or path_only.startswith(("/events/", "/api/events"))
 
 
+class ArtexGuardMiddleware:
+    """Pure ASGI middleware enforcing ``ArtexGuard`` without BaseHTTPMiddleware buffering."""
+
+    def __init__(self, app, *, guard: ArtexGuard, config: ArtexGuardConfig) -> None:
+        self.app = app
+        self.guard = guard
+        self.config = config
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers_dict, cl_values = _scope_headers(scope)
+        client_ip = _extract_client_ip_from_scope(
+            scope, headers_dict, trust_proxy=self.config.trust_proxy
+        )
+        raw_target = _raw_target_from_scope(scope)
+        path_only = raw_target.split("?", 1)[0]
+
+        if len(cl_values) > 1:
+            self.guard.record_probe_hit(client_ip, path_only)
+            response = _guard_json_response(400, "request_smuggling", "Bad request")
+            await response(scope, receive, send)
+            return
+
+        body_limit = (
+            self.config.upload_max_body_bytes
+            if path_only.startswith("/api/documents")
+            else self.config.max_body_bytes
+        )
+        try:
+            validate_content_length(
+                cl_values[0] if cl_values else None, max_bytes=body_limit
+            )
+        except ValueError as exc:
+            if "exceeds limit" in str(exc):
+                response = _guard_json_response(
+                    413, "payload_too_large", "Request body exceeds limit"
+                )
+            else:
+                self.guard.record_probe_hit(client_ip, path_only)
+                response = _guard_json_response(
+                    400, "invalid_content_length", "Invalid Content-Length"
+                )
+            await response(scope, receive, send)
+            return
+
+        if _WEBSHELL_RE.search(raw_target):
+            self.guard.block_ip(client_ip, f"Webshell marker probe ({path_only[:48]})")
+            response = _guard_json_response(
+                403,
+                "exploit_marker",
+                "Forbidden",
+                headers={"Retry-After": str(self.config.ban_retry_after_sec)},
+            )
+            await response(scope, receive, send)
+            return
+
+        decision = self.guard.inspect_request(
+            client_ip=client_ip,
+            raw_path=raw_target,
+            method=scope.get("method", "GET"),
+            headers=headers_dict,
+        )
+        if not decision.allowed:
+            response = _guard_json_response(
+                decision.status_code,
+                decision.code,
+                decision.message,
+                headers=dict(decision.headers),
+            )
+            await response(scope, receive, send)
+            return
+
+        is_stream = _is_stream_path(path_only)
+        if is_stream and not self.guard.acquire_stream_slot(client_ip):
+            response = _guard_json_response(
+                503,
+                "stream_limit_exceeded",
+                "Too many concurrent streams",
+                headers={"Retry-After": str(self.config.ban_retry_after_sec)},
+            )
+            await response(scope, receive, send)
+            return
+
+        bytes_received = 0
+
+        async def limited_receive():
+            nonlocal bytes_received
+            message = await receive()
+            if message["type"] == "http.request":
+                chunk = message.get("body", b"")
+                if chunk:
+                    bytes_received += len(chunk)
+                    if bytes_received > body_limit:
+                        raise PayloadTooLargeError
+            return message
+
+        async def guarded_send(message):
+            if message["type"] == "http.response.start":
+                if message["status"] == 404:
+                    self.guard.record_probe_hit(client_ip, path_only)
+                headers = MutableHeaders(scope=message)
+                if "x-powered-by" in headers:
+                    del headers["x-powered-by"]
+                headers.setdefault("x-content-type-options", "nosniff")
+                headers.setdefault("x-frame-options", "DENY")
+                headers.setdefault("referrer-policy", "strict-origin-when-cross-origin")
+                if requires_no_store(path_only):
+                    headers["cache-control"] = "no-store"
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        finally:
+            if is_stream:
+                self.guard.release_stream_slot(client_ip)
+
+
 def install_artex_guard(
     app: FastAPI,
     *,
     guard: ArtexGuard | None = None,
     config: ArtexGuardConfig | None = None,
 ) -> ArtexGuard:
-    """Attach ``ArtexGuard`` HTTP middleware and state to a FastAPI app.
+    """Attach ``ArtexGuard`` pure-ASGI middleware and state to a FastAPI app.
 
     Register this BEFORE the outermost ``request_id`` middleware so ``X-Request-ID``
     is stamped on both normal and guard-blocked responses.
@@ -211,73 +361,11 @@ def install_artex_guard(
     app.state.artex_config = cfg
     app.state.idempotency_guard = IdempotencyGuard()
 
-    @app.middleware("http")
-    async def artex_guard_middleware(request: Request, call_next):
-        client_ip = extract_client_ip(request, trust_proxy=cfg.trust_proxy)
-        raw_target = raw_request_target(request)
-        path_only = raw_target.split("?", 1)[0]
-
-        if len(request.headers.getlist("content-length")) > 1:
-            active_guard.record_probe_hit(client_ip, path_only)
-            return _guard_json_response(400, "request_smuggling", "Bad request")
-
-        body_limit = (
-            cfg.upload_max_body_bytes
-            if path_only.startswith("/api/documents")
-            else cfg.max_body_bytes
+    @app.exception_handler(PayloadTooLargeError)
+    async def payload_too_large(_request: Request, _exc: PayloadTooLargeError):
+        return _guard_json_response(
+            413, "payload_too_large", "Request body exceeds limit"
         )
-        try:
-            validate_content_length(
-                request.headers.get("content-length"), max_bytes=body_limit
-            )
-        except ValueError as exc:
-            if "exceeds limit" in str(exc):
-                return _guard_json_response(
-                    413, "payload_too_large", "Request body exceeds limit"
-                )
-            active_guard.record_probe_hit(client_ip, path_only)
-            return _guard_json_response(
-                400, "invalid_content_length", "Invalid Content-Length"
-            )
 
-        decision = active_guard.inspect_request(
-            client_ip=client_ip,
-            raw_path=raw_target,
-            method=request.method,
-            headers=_scope_headers_dict(request),
-        )
-        if not decision.allowed:
-            return _guard_json_response(
-                decision.status_code,
-                decision.code,
-                decision.message,
-                headers=dict(decision.headers),
-            )
-
-        is_stream = _is_stream_path(path_only)
-        if is_stream and not active_guard.acquire_stream_slot(client_ip):
-            return _guard_json_response(
-                503,
-                "stream_limit_exceeded",
-                "Too many concurrent streams",
-                headers={"Retry-After": str(cfg.ban_retry_after_sec)},
-            )
-
-        try:
-            response = await call_next(request)
-        finally:
-            if is_stream:
-                active_guard.release_stream_slot(client_ip)
-
-        if response.status_code == 404:
-            active_guard.record_probe_hit(client_ip, path_only)
-
-        if "x-powered-by" in response.headers:
-            del response.headers["x-powered-by"]
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        if requires_no_store(path_only):
-            response.headers["Cache-Control"] = "no-store"
-
-        return response
-
+    app.add_middleware(ArtexGuardMiddleware, guard=active_guard, config=cfg)
     return active_guard

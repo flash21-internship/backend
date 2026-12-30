@@ -23,6 +23,8 @@ from app.security.artex_guard import (
 )
 from app.security.middleware import (
     ArtexGuardConfig,
+    ArtexGuardMiddleware,
+    PayloadTooLargeError,
     extract_client_ip,
     install_artex_guard,
     raw_request_target,
@@ -31,8 +33,10 @@ from app.security.middleware import (
 __all__ = [
     "ArtexGuard",
     "ArtexGuardConfig",
+    "ArtexGuardMiddleware",
     "GuardDecision",
     "IdempotencyGuard",
+    "PayloadTooLargeError",
     "bound_search_terms",
     "build_fts5_match",
     "clamp_int",

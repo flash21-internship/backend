@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -17,6 +19,8 @@ from app.security.artex_guard import (
     requires_no_store,
     validate_content_length,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_BODY_BYTES = 65_536
 DEFAULT_UPLOAD_MAX_BODY_BYTES = 20 * 1024 * 1024
@@ -73,12 +77,14 @@ class ArtexGuardConfig:
     probe_burst_limit: int = 15
     api_rate_window_sec: float = 60.0
     api_rate_limit: int = 120
-    max_distinct_uas_per_ip: int = 4
+    max_distinct_uas_per_ip: int = 0
     ua_window_sec: float = 300.0
+    ua_rotation_ban: bool = False
     max_sse_per_ip: int = 10
     block_hpp: bool = True
     exempt_loopback: bool = True
     trust_proxy: bool = False
+    trusted_proxy_hops: int = 1
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
     upload_max_body_bytes: int = DEFAULT_UPLOAD_MAX_BODY_BYTES
     db_path: str | None = None
@@ -93,12 +99,16 @@ class ArtexGuardConfig:
             probe_burst_limit=_env_int("ARTEX_PROBE_BURST_LIMIT", 15),
             api_rate_window_sec=_env_float("ARTEX_API_RATE_WINDOW_SEC", 60.0),
             api_rate_limit=_env_int("ARTEX_API_RATE_LIMIT", 120),
-            max_distinct_uas_per_ip=_env_int("ARTEX_MAX_DISTINCT_UAS_PER_IP", 4),
+            max_distinct_uas_per_ip=_env_int(
+                "ARTEX_MAX_DISTINCT_UAS_PER_IP", 0, minimum=0
+            ),
             ua_window_sec=_env_float("ARTEX_UA_WINDOW_SEC", 300.0),
+            ua_rotation_ban=_env_bool("ARTEX_UA_ROTATION_BAN", False),
             max_sse_per_ip=_env_int("ARTEX_MAX_SSE_PER_IP", 10),
             block_hpp=_env_bool("ARTEX_BLOCK_HPP", True),
             exempt_loopback=_env_bool("ARTEX_EXEMPT_LOOPBACK", True),
             trust_proxy=_env_bool("ARTEX_TRUST_PROXY", False),
+            trusted_proxy_hops=_env_int("ARTEX_TRUSTED_PROXY_HOPS", 1, minimum=1),
             max_body_bytes=_env_int("ARTEX_MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES),
             upload_max_body_bytes=_env_int(
                 "ARTEX_UPLOAD_MAX_BODY_BYTES", DEFAULT_UPLOAD_MAX_BODY_BYTES
@@ -118,6 +128,7 @@ class ArtexGuardConfig:
             ban_retry_after_sec=self.ban_retry_after_sec,
             max_distinct_uas_per_ip=self.max_distinct_uas_per_ip,
             ua_window_sec=self.ua_window_sec,
+            ua_rotation_ban=self.ua_rotation_ban,
             block_hpp=self.block_hpp,
             db_path=self.db_path,
         )
@@ -127,31 +138,50 @@ def docs_disabled_from_env() -> bool:
     return _env_bool("ARTEX_DISABLE_DOCS", False)
 
 
+def _pick_xff_hop(xff: str, trusted_proxy_hops: int) -> str:
+    hops = [part.strip() for part in xff.split(",") if part.strip()]
+    if not hops:
+        return ""
+    idx = max(1, int(trusted_proxy_hops))
+    return hops[-idx] if len(hops) >= idx else hops[0]
+
+
 def _extract_client_ip_from_scope(
-    scope: dict, headers_dict: dict[str, str], *, trust_proxy: bool = False
+    scope: dict,
+    headers_dict: dict[str, str],
+    *,
+    trust_proxy: bool = False,
+    trusted_proxy_hops: int = 1,
 ) -> str:
     if trust_proxy:
-        xff = headers_dict.get("x-forwarded-for", "")
-        hops = [part.strip() for part in xff.split(",") if part.strip()]
-        if hops:
-            return normalize_ip(hops[-1])
+        chosen = _pick_xff_hop(
+            headers_dict.get("x-forwarded-for", ""), trusted_proxy_hops
+        )
+        if chosen:
+            return normalize_ip(chosen)
     client = scope.get("client")
     peer = client[0] if client else ""
     return normalize_ip(peer)
 
 
-def extract_client_ip(request: Request, *, trust_proxy: bool = False) -> str:
+def extract_client_ip(
+    request: Request,
+    *,
+    trust_proxy: bool = False,
+    trusted_proxy_hops: int = 1,
+) -> str:
     """Resolve canonical client IP without trusting spoofable X-Forwarded-For by default.
 
-    When behind a single trusted reverse proxy (Nginx ``$proxy_add_x_forwarded_for``),
-    the rightmost entry is the peer IP observed by the proxy and cannot be spoofed by
-    the client prepending fake addresses.
+    When behind ``trusted_proxy_hops`` trusted reverse proxies (e.g., 1 for Nginx
+    ``$proxy_add_x_forwarded_for``, 2 for Cloudflare + Nginx), selects the entry
+    appended by the outermost trusted proxy so client-prepended values cannot spoof it.
     """
     if trust_proxy:
-        xff = request.headers.get("x-forwarded-for", "")
-        hops = [part.strip() for part in xff.split(",") if part.strip()]
-        if hops:
-            return normalize_ip(hops[-1])
+        chosen = _pick_xff_hop(
+            request.headers.get("x-forwarded-for", ""), trusted_proxy_hops
+        )
+        if chosen:
+            return normalize_ip(chosen)
     peer = request.client.host if request.client else ""
     return normalize_ip(peer)
 
@@ -231,6 +261,7 @@ class ArtexGuardMiddleware:
         self.app = app
         self.guard = guard
         self.config = config
+        self._warned_untrusted_xff = False
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
@@ -238,8 +269,22 @@ class ArtexGuardMiddleware:
             return
 
         headers_dict, cl_values = _scope_headers(scope)
+        if (
+            not self.config.trust_proxy
+            and headers_dict.get("x-forwarded-for")
+            and not self._warned_untrusted_xff
+        ):
+            self._warned_untrusted_xff = True
+            logger.warning(
+                "Received X-Forwarded-For while ARTEX_TRUST_PROXY=0; using TCP peer IP. "
+                "Set ARTEX_TRUST_PROXY=1 (and ARTEX_TRUSTED_PROXY_HOPS) behind a reverse proxy."
+            )
+
         client_ip = _extract_client_ip_from_scope(
-            scope, headers_dict, trust_proxy=self.config.trust_proxy
+            scope,
+            headers_dict,
+            trust_proxy=self.config.trust_proxy,
+            trusted_proxy_hops=self.config.trusted_proxy_hops,
         )
         raw_target = _raw_target_from_scope(scope)
         path_only = raw_target.split("?", 1)[0]
@@ -272,7 +317,8 @@ class ArtexGuardMiddleware:
             await response(scope, receive, send)
             return
 
-        if _WEBSHELL_RE.search(raw_target):
+        decoded_path = unquote(unquote(path_only))
+        if _WEBSHELL_RE.search(raw_target) or _WEBSHELL_RE.search(decoded_path):
             self.guard.block_ip(client_ip, f"Webshell marker probe ({path_only[:48]})")
             response = _guard_json_response(
                 403,

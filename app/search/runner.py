@@ -1,0 +1,40 @@
+"""검사한 SQL을 원천 DB에서 읽기 전용으로 실행한다."""
+
+import logging
+import os
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+
+import psycopg
+from psycopg.rows import dict_row
+
+from app import source_db
+from app.first_search.contracts import SearchRejected
+from app.search import guard
+
+logger = logging.getLogger(__name__)
+Connect = Callable[[], AbstractContextManager[psycopg.Connection]]
+
+
+def fetch(sql: str, params: dict | None = None, connect: Connect = source_db.connect) -> list[dict]:
+    """전체 결과를 반환한다. 최대 행 수를 넘으면 일부만 돌려주지 않고 거부한다.
+
+    페이지는 대화 쪽에서 나눈다. 여기서 자르면 첫 페이지가 전체 후보로 저장될 수 있다.
+    """
+    limit = int(os.getenv("SEARCH_MAX_ROWS") or 5000)
+    # 하위 쿼리의 ORDER BY 순서는 바깥에 정렬이나 조인이 없으면 PostgreSQL에서 유지된다.
+    query = source_db.apply_mapping(
+        f"SELECT * FROM ({guard.check(sql)}) AS q LIMIT {limit + 1}", bool(params)
+    )
+    try:
+        with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+            rows = cur.execute(query, params or None).fetchall()
+    except psycopg.errors.QueryCanceled:
+        raise TimeoutError("검색 시간이 초과되었습니다.") from None
+    except (psycopg.ProgrammingError, psycopg.DataError) as exc:
+        # DB 오류 문구에는 지원자 데이터가 들어갈 수 있어 종류만 남긴다.
+        logger.warning("search rejected by database: %s", type(exc).__name__)
+        raise SearchRejected("DB가 실행을 거부한 SQL입니다.") from None
+    if len(rows) > limit:
+        raise SearchRejected("결과가 너무 많습니다. 조건을 좁혀 주세요.")
+    return rows

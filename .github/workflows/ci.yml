@@ -16,6 +16,7 @@ jobs:
       PGUSER: app
       PGDATABASE: app
       PGPASSWORD: test
+      AUTH_TEST_POSTGRES: "1"
     services:
       db:
         image: pgvector/pgvector:pg18

@@ -1,8 +1,10 @@
 # 교수 채용 검색 서비스 API 명세서
 
-백엔드 `dev`의 [4b72e8e](https://github.com/flash21-internship/backend/tree/4b72e8e) 기준으로 제공하는 HTTP API 16개를 정리했다. 전체 필드 형식은 문서 공개가 활성화된 서버의 `/api/openapi.json`과 `/api/docs`에서 확인할 수 있다. [실행 방법](../README.md) · [로드맵](../ROADMAP.md) · [협의 안건](MILESTONES.md)
+백엔드 `dev`의 [e7499f4](https://github.com/flash21-internship/backend/tree/e7499f4) 기준으로 제공하는 HTTP API 16개를 정리했다. 전체 필드 형식은 문서 공개가 활성화된 서버의 `/api/openapi.json`과 `/api/docs`에서 확인할 수 있다. [실행 방법](../README.md) · [로드맵](../ROADMAP.md) · [협의 안건](MILESTONES.md)
 
 **M1은 첫 검색까지 지원한다.** 질문 해석은 등록된 예문을 인식하는 `MockAI`가 맡는다. 검색은 서버 설정에 따라 가상 정답 또는 PostgreSQL을 사용한다. 자유 질의 해석, 직전 결과에서 좁히기, 문서 업로드는 아직 제공하지 않는다.
+
+> [#25](https://github.com/flash21-internship/backend/pull/25)에서 검색 조건과 확인 불가 응답이 확장됐다. 아래 예시는 모의 검색 기준이다. 해당 버전의 [DB 검색 테스트](https://github.com/flash21-internship/backend/actions/runs/52702263462)에서 실패가 발생해 DB 모드는 재검증이 필요하다.
 
 ## 1. 공통 규칙
 
@@ -147,6 +149,8 @@
 
 | field | operator | value 예시 | years |
 |---|---|---|---|
+| `field_group` | eq | `{"group":"이공","answers":{}}` | 생략 |
+| `paper_count` | gte | `{"min_count":2,"authors":["1저자"],"indexes":["SCIE"]}` | 선택 |
 | `research_field` | eq | `"로봇"` | 생략 |
 | `degree` | eq | `{"level":"박사","major":"컴퓨터공학"}` | 생략 |
 | `career` | gte | `{"workplace":"산업체","min_years":5}` | 생략 |
@@ -155,9 +159,18 @@
 | `sci_paper_count` | gte | `1` | 생략, SCI 인정 기준 미정 |
 
 - `required`는 `op`가 `and` 또는 `or`인 그룹이다. `items`에 조건이나 하위 그룹을 1~20개 넣으며 최대 깊이는 4다. `preferred`는 개별 조건 최대 20개다. 전체 조건은 최대 40개이며 각 `id`는 영문·숫자·밑줄·하이픈 1~64자로 중복 없이 지정한다.
-- 논문 편수는 정수 0~100,000, `years`와 `min_years`는 정수 1~100이다. SCIE 1저자는 공동1저자를 포함한다. 학회명 기준과 SCIE 등재 기준은 별개다.
+- 기존 숫자형 논문 편수는 정수 0~100,000, `years`와 `min_years`는 정수 1~100이다. SCIE 1저자는 공동1저자를 포함한다. 학회명 기준과 SCIE 등재 기준은 별개다.
 - **확정 단계**에서 필수 AND는 모든 갈래를, OR는 한 갈래 이상을 판정할 수 있어야 한다. SCI만 필수이면 `422 UNVERIFIABLE_REQUIRED`가 발생한다.
 - **검색 단계**에서 `total`은 필수 충족 지원서 수다. 충족 0건도 정상 응답이다. 자료 부족 사유는 `unverifiable`의 `criterion_id`, `reason`, 선택적 `application_id`로 전달한다. `unverifiable_total`은 공통 안내를 제외하고 지원서별로 한 번만 센다. 우대 조건만 미확인인 지원서는 충족 목록에도 있을 수 있다. 매 페이지에 전체 사유가 오므로 화면에서 누적하지 않는다.
+
+### 확장 조건과 재질문 필드
+
+아래는 [조건 모델](../app/first_search/contracts.py)이 허용하는 입력과 응답이다. 채팅으로 조건을 누적하고 재질문하는 흐름은 아직 연동되지 않았다. 사용자의 답을 전달하려면 편집 가능한 초안에 해당 조건을 포함해 수정하고 확정해야 한다.
+
+- `paper_count.value`의 `min_count`는 1~1,000이다. `authors`는 1저자·교신저자·공동저자, `indexes`는 SCIE·SSCI·A&HCI·SCOPUS·KCI를 받는다. `accepted`에는 모집 분야 목록 `fields`, 원래 분류 `index`, 인정 분류 `counts_as`를 갖는 규칙을 최대 10개까지 넣는다. 세 배열의 기본값은 빈 배열이다.
+- `unverifiable[].ask_group_of`에 모집 분야가 있으면 `field_group.value.answers`에 분야명별 계열을 넣는다. `group`과 답변의 허용값은 인문·이공이다.
+- `ask_ongoing`은 종료일이 없는 경력의 재직 여부 확인을 뜻한다. `career.value.ongoing`은 기본 false이며 true는 기준일까지 재직으로 보는 선택이다.
+- `records`는 확인이 필요한 기록의 `id`와 `title` 목록이다. 조건별 `decisions`는 판정 불가 지원서의 ID를 키로, 충족 여부를 불리언으로 받는다. 최대 5,000개이며 이미 판정된 결과에는 적용하지 않는다.
 
 ## 5. 오류와 복구
 

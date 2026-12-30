@@ -1,10 +1,10 @@
 # B-04 조건 확인과 첫 검색
 
-**모의 검색 전용**이다. 실제 LLM, 원천 DB, 생성 SQL을 호출하지 않는다. 사용자와 대화, 조건, 검색 결과는 PostgreSQL에 저장한다. 결과의 `source`는 `mock`이다. 채용 판단이나 실데이터 검증에 사용하지 않는다.
+기본 설정에서는 가상 질문과 정답으로 첫 검색을 확인한다. 사용자와 대화, 조건, 검색 결과는 PostgreSQL에 저장한다. 모의 결과는 채용 판단이나 실데이터 검증에 사용하지 않는다.
 
 ## 실행
 
-[인증 설정](../README.md)에 따라 개발 DB를 지정한다. 기존 설치도 `python -m app.auth_admin migrate`를 실행해 003까지 적용한다. [대화 API](CONVERSATIONS.md)로 로그인 후 대화를 만들고, 아래 경로 앞에 `/api/conversations/{cid}`를 붙인다. POST와 PATCH에는 Origin, X-CSRF-Token과 작업마다 새로운 Idempotency-Key가 필요하다. 네트워크 재시도 시에만 같은 키와 본문을 재사용한다.
+[인증 설정](../README.md)에 따라 개발 DB를 지정한다. 기존 설치도 `python -m app.auth_admin migrate`를 실행해 004까지 적용한다. [대화 API](CONVERSATIONS.md)로 로그인 후 대화를 만들고, 아래 경로 앞에 `/api/conversations/{cid}`를 붙인다. POST와 PATCH에는 Origin, X-CSRF-Token과 작업마다 새로운 Idempotency-Key가 필요하다. 네트워크 재시도 시에만 같은 키와 본문을 재사용한다.
 
 | 순서 | 요청 | 확인할 내용 |
 |---|---|---|
@@ -15,7 +15,23 @@
 | 5 | `POST /search` | 확정된 버전으로 최초 검색한다. 결과 전체와 근거를 저장한 뒤 첫 페이지를 반환한다. |
 | 6 | `GET /results/{result_id}?limit=2&cursor=...` | 직전 next_cursor를 URL 인코딩해 전달한다. 마지막 페이지의 커서는 null이다. |
 
-### 질문 예시
+## 검색 서비스 선택
+
+서버를 시작할 때 `FIRST_SEARCH_BACKEND`를 읽는다. 클라이언트 요청으로 변경할 수 없다.
+
+| 값 | 동작 |
+|---|---|
+| `mock` (기본) | C-05 없이 기존 가상 정답으로 검색한다. |
+| `database` | C-05 병합 후 `app.search.service.DatabaseSearch`를 사용한다. 검색 전용 DB 설정은 C의 설치 안내를 따른다. |
+
+알 수 없는 설정이나 `database` 선택 시 C-05 모듈 누락은 시작 오류다. 조회 실패 시 모의 결과로 대체하지 않는다. `source`는 검색 엔진을 나타내며 사용한 데이터가 가상인지 실데이터인지는 구분하지 않는다. 조건 추출은 두 모드 모두 기본적으로 `MockAI`를 사용한다. 향후 B에서 `create_app(extractor=...)`에 `Extractor` 구현을 주입할 수 있다. 원격 AI 호출은 아직 연결하지 않았다.
+
+- 배포 전에 `python -m app.auth_admin migrate`를 실행한다. 004는 기존 결과에 `mock`을 부여한다.
+- 조건 버전마다 최초 결과와 출처를 함께 저장한다. 설정 변경 후에도 재시도와 페이지 조회에는 저장한 출처가 표시된다. 다른 엔진으로 다시 검색하려면 새 조건을 확정한다.
+- 한 대화에서 검색 실행은 한 번에 한 건으로 제한한다. 중복 실행은 409 `REQUEST_IN_PROGRESS`를 반환한다. 검색 중 새 조건이 확정되면 이전 응답은 저장하지 않고 409 `STALE_VERSION`을 반환한다.
+- 검색 서비스 호출 전 대화 행 잠금을 해제한다. 중복 방지를 위해 B의 전용 PostgreSQL 연결에 세션 잠금을 유지하므로 트랜잭션 단위 연결 풀로 변경할 때는 잠금 방식을 재검토한다.
+
+### 모의 검색 질문 예시
 
 ```json
 {"content":"최근 2년 내 유명학회에 1저자로 논문을 낸 지원자","as_of":"2026-12-31"}

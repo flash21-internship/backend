@@ -5,7 +5,12 @@ from pathlib import Path
 from app.db.connection import connect
 
 DIRECTORY = Path(__file__).parents[1] / "migrations"
-MIGRATIONS = ("001_auth.sql", "002_conversations.sql", "003_first_search.sql")
+MIGRATIONS = (
+    "001_auth.sql",
+    "002_conversations.sql",
+    "003_first_search.sql",
+    "004_result_source.sql",
+)
 
 
 class MigrationError(Exception):

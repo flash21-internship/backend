@@ -11,6 +11,15 @@ TYPES = {
     "career": "career",
 }
 
+REASONS = {
+    "research_field": "모집 분야가 비어 있음",
+    "field_group": "모집 분야가 비어 있음",
+    "top_first_author_count": "논문의 학회, 저자 구분 또는 게재일을 확인할 수 없음",
+    "paper_count": "논문의 학술지 등급, 저자 구분 또는 게재일을 확인할 수 없음",
+    "degree": "학위 구분, 전공 또는 취득일을 확인할 수 없음",
+    "career": "직장 구분 또는 근무 기간을 확인할 수 없음",
+}
+
 
 class DatabaseSearch:
     def __init__(self, connect: runner.Connect = source_db.connect):
@@ -37,7 +46,7 @@ class DatabaseSearch:
                 Unknown(
                     criterion_id=rule.id,
                     application_id=apply_no,
-                    **_reason(row, rule, unavailable),
+                    **_reason(row, n, rule, unavailable),
                 )
                 for n, rule in enumerate(rules)
                 if row[f"rule_{n}"] is None
@@ -57,13 +66,18 @@ class DatabaseSearch:
         return Matches(items=items, unverifiable=missing)
 
 
-def _reason(row, rule, unavailable) -> dict:
+def _reason(row, n, rule, unavailable) -> dict:
     if rule.id in unavailable:
         return {"reason": unavailable[rule.id].reason}
     if rule.field == "field_group" and row["research_field"]:
         field = row["research_field"]
         return {"reason": f"모집 분야 '{field}'의 계열을 알 수 없음", "ask_group_of": field}
-    return {"reason": "판정에 필요한 값이 없거나 해석할 수 없음"}
+    missing = row.get(f"missing_{n}") or []
+    return {
+        "reason": REASONS.get(rule.field, "판정에 필요한 값이 없거나 해석할 수 없음"),
+        "ask_ongoing": any(record.get("open") for record in missing) and not rule.value.ongoing,
+        "records": [{"id": r["id"], "title": (r["title"] or "").strip() or "(제목 없음)"} for r in missing],
+    }
 
 
 def _evidence(row, met, fallback_rule_id) -> list[Evidence]:
@@ -71,6 +85,8 @@ def _evidence(row, met, fallback_rule_id) -> list[Evidence]:
     for n, rule in met:
         if rule.field in ("research_field", "field_group"):
             evidence.append(_profile(row, rule.id))
+        elif rule.decisions.get(row["apply_no"]) and not row.get(f"found_{n}"):
+            evidence.append(_profile(row, rule.id, "사용자가 충족으로 확인함"))
         for found in row.get(f"found_{n}") or []:
             title = (found["title"] or "").strip() or "(제목 없음)"
             evidence.append(Evidence(id=found["id"], type=TYPES[rule.field], title=title, criterion_id=rule.id))
@@ -78,6 +94,6 @@ def _evidence(row, met, fallback_rule_id) -> list[Evidence]:
     return evidence or [_profile(row, met[0][1].id if met else fallback_rule_id)]
 
 
-def _profile(row, rule_id) -> Evidence:
-    title = f"연구 분야: {row['research_field'] or '확인 불가'}"
+def _profile(row, rule_id, title=None) -> Evidence:
+    title = title or f"연구 분야: {row['research_field'] or '확인 불가'}"
     return Evidence(id=f"profile-{row['apply_no']}", type="profile", title=title, criterion_id=rule_id)

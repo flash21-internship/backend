@@ -90,6 +90,43 @@ def test_unknown_group_is_asked_and_the_answer_is_used(db):
     assert [u.application_id for u in matches.unverifiable] == ["A08"]
 
 
+def by_applicant(matches):
+    return {u.application_id: u for u in matches.unverifiable}
+
+
+def test_unknowns_are_asked_with_records_and_answers_are_used(db):
+    degree = {"id": "d", "field": "degree", "operator": "eq", "value": {"level": "박사", "major": "컴퓨터공학"}}
+    before = search(db, criteria(degree))
+    asked = by_applicant(before)
+    assert set(asked) == {"A05", "A08", "A10"}
+    assert [(r.id, r.title) for r in asked["A08"].records] == [("E09", "박사")]  # 전공 누락
+
+    # A02는 확실히 미충족, A01은 확실히 충족이라 답으로 바꿀 수 없다.
+    degree["decisions"] = {"A05": True, "A08": False, "A02": True, "A01": False}
+    after = search(db, criteria(degree))
+    assert {r.application_id for r in after.items} == {r.application_id for r in before.items} | {"A05"}
+    assert set(by_applicant(after)) == {"A10"}
+    confirmed = next(r for r in after.items if r.application_id == "A05")
+    assert [e.title for e in confirmed.evidence] == ["사용자가 충족으로 확인함"]
+
+
+def test_open_ended_career_is_counted_only_after_the_answer(db):
+    rule = {"id": "c", "field": "career", "operator": "gte", "value": {"workplace": "산업체", "min_years": 5}}
+    asked = by_applicant(search(db, criteria(rule)))
+    assert {k: u.ask_ongoing for k, u in asked.items()} == {"A03": True, "A06": False, "A09": True}
+    assert [r.id for r in asked["A03"].records] == ["C05"]
+
+    rule["value"]["ongoing"] = True
+    after = search(db, criteria(rule))
+    assert [r.application_id for r in after.items] == ["A01", "A03", "A08", "A09"]
+    assert {k: u.ask_ongoing for k, u in by_applicant(after).items()} == {"A06": False}
+
+
+def test_paper_unknown_lists_the_paper(db):
+    asked = by_applicant(search(db, criteria(PAPER)))
+    assert [r.id for r in asked["A04"].records] == ["R08"]
+
+
 def test_zero_threshold_still_has_evidence(db):
     matches = search(db, criteria({**PAPER, "value": 0}))
     assert len(matches.items) == 10 and all(row.evidence for row in matches.items)

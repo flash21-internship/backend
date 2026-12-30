@@ -3,8 +3,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
+from app.api.dependencies.conversations import CSRF_DOC, Key, Limit, Owner, Services
 from app.api.errors import ErrorResponse
-from app.api.routers.conversations import CSRF_DOC, Key, Limit, Owner, Services
 from app.first_search import service as first_search
 from app.first_search.contracts import (
     Confirmed,

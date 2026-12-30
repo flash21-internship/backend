@@ -1,11 +1,11 @@
 """Owner-scoped conversation persistence. All writes are transactional."""
 
-from contextlib import contextmanager
 from datetime import date
 from uuid import UUID
 
-import psycopg
 from psycopg.rows import dict_row
+
+from app.db.connection import connect
 
 
 class NotFound(Exception):
@@ -28,17 +28,8 @@ class StorageUnavailable(Exception):
     pass
 
 
-@contextmanager
 def transaction():
-    try:
-        with psycopg.connect(
-            connect_timeout=3,
-            options="-c statement_timeout=5000 -c timezone=UTC",
-            row_factory=dict_row,
-        ) as conn:
-            yield conn
-    except psycopg.Error:
-        raise StorageUnavailable from None
+    return connect(StorageUnavailable, row_factory=dict_row)
 
 
 def reserve(conn, scope, key):

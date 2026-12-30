@@ -4,7 +4,7 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import CurrentSession, require_owner
+from app.api.dependencies.auth import CurrentSession, require_owner
 from app.auth.models import SESSION_SECONDS
 from app.auth.service import AuthService
 from app.main import create_app

@@ -1,10 +1,6 @@
 """PostgreSQL persistence for authentication. DDL is run explicitly by an operator."""
 
-from contextlib import contextmanager
 from math import ceil
-from pathlib import Path
-
-import psycopg
 
 from app.auth.limits import PER_PEER, PER_USERNAME, TOTAL, WINDOW_SECONDS, LoginLimited
 from app.auth.models import (
@@ -15,28 +11,15 @@ from app.auth.models import (
     Session,
     token_digest,
 )
+from app.db.connection import connect
 
 
 class AuthUnavailable(Exception):
     pass
 
 
-@contextmanager
 def connection():
-    try:
-        with psycopg.connect(
-            connect_timeout=3, options="-c statement_timeout=5000"
-        ) as conn:
-            yield conn
-    except psycopg.Error:
-        raise AuthUnavailable from None
-
-
-def migrate():
-    directory = Path(__file__).parents[1] / "migrations"
-    with connection() as conn:
-        for name in ("001_auth.sql", "002_conversations.sql", "003_first_search.sql"):
-            conn.execute((directory / name).read_text(encoding="utf-8"))
+    return connect(AuthUnavailable)
 
 
 def create_user(username: str, display_name: str, password: str):

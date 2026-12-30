@@ -3,7 +3,8 @@
 import argparse
 from getpass import getpass
 
-from app.auth.postgres import AuthUnavailable, create_user, migrate
+from app.auth.postgres import AuthUnavailable, create_user
+from app.db.migrations import MigrationError, migrate
 
 
 def main():
@@ -22,7 +23,7 @@ def main():
             if password != getpass("Confirm password: "):
                 parser.error("Passwords do not match")
             create_user(args.username, args.display_name, password)
-    except (AuthUnavailable, ValueError):
+    except (AuthUnavailable, MigrationError, ValueError):
         parser.error(
             "Check database connectivity, schema, permissions and unique user details."
         )

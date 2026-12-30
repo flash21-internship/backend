@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from app.api.dependencies import (
+from app.api.dependencies.auth import (
     COOKIE,
     Auth,
     CurrentSession,

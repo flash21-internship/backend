@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.routers.conversations import services
+from app.api.dependencies.conversations import services
 from app.auth.postgres import create_user
 from app.conversations import repository as db
 from app.first_search.contracts import Criteria, Search, SearchRejected

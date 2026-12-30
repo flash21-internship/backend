@@ -5,7 +5,8 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from app.auth.postgres import create_user, migrate
+from app.auth.postgres import create_user
+from app.db.migrations import migrate
 
 
 @pytest.fixture

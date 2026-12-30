@@ -1,7 +1,8 @@
 """Single-process authentication for development until shared storage is agreed."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from secrets import token_urlsafe
 from threading import BoundedSemaphore, Lock
 from time import monotonic
@@ -12,6 +13,10 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
+from app.login_limits import LoginLimited, LoginLimits
+
+IDLE_SECONDS = 30 * 60
+MAX_SESSIONS = 5
 SESSION_SECONDS = 8 * 60 * 60
 _hasher = PasswordHasher()
 # Bound the memory used by concurrent Argon2 verifications.
@@ -31,6 +36,14 @@ class Session:
     display_name: str
     csrf_token: str
     expires_at: float
+    idle_until: float
+
+    def expired(self, now: float) -> bool:
+        return now >= min(self.expires_at, self.idle_until)
+
+
+def _key(token: str) -> bytes:
+    return sha256(token.encode()).digest()
 
 
 class AuthService:
@@ -47,9 +60,10 @@ class AuthService:
         ) != len(accounts):
             raise ValueError("Duplicate username or user_id")
         self._dummy = _hasher.hash(token_urlsafe()) if accounts else ""
-        self._sessions: dict[str, Session] = {}
+        self._sessions: dict[bytes, Session] = {}
         self._lock = Lock()
         self._clock = clock
+        self._limits = LoginLimits(clock)
 
     @classmethod
     def from_env(cls):
@@ -82,20 +96,27 @@ class AuthService:
         return cls(accounts, origin)
 
     def login(
-        self, username: str, password: str, previous: str | None
+        self, username: str, password: str, previous: str | None, *, peer: str
     ) -> tuple[str, Session] | None:
         if not self.accounts:
             return None
         account = self.accounts.get(username)
         encoded = account.password_hash.get_secret_value() if account else self._dummy
-        with _verifiers:
-            try:
-                _hasher.verify(encoded, password)
-            except VerificationError:
-                return None
+        attempt = self._limits.reserve(username, peer)
+        if not _verifiers.acquire(blocking=False):
+            self._limits.release(attempt)
+            raise LoginLimited(1)
+        try:
+            _hasher.verify(encoded, password)
+        except VerificationError:
+            return None
+        finally:
+            _verifiers.release()
         if account is None:
             return None
+        self._limits.release(attempt)
         token = token_urlsafe(32)
+        previous_key = _key(previous or "")
         with self._lock:
             now = self._clock()
             session = Session(
@@ -103,23 +124,36 @@ class AuthService:
                 account.display_name,
                 token_urlsafe(32),
                 now + SESSION_SECONDS,
+                now + IDLE_SECONDS,
             )
             self._sessions = {
                 key: value
                 for key, value in self._sessions.items()
-                if value.expires_at > now and key != previous
+                if not value.expired(now) and key != previous_key
             }
-            self._sessions[token] = session
+            owned = [
+                key
+                for key, value in self._sessions.items()
+                if value.user_id == account.user_id
+            ]
+            if len(owned) >= MAX_SESSIONS:
+                del self._sessions[owned[0]]
+            self._sessions[_key(token)] = session
         return token, session
 
-    def get(self, token: str) -> Session | None:
+    def get(self, token: str, *, refresh: bool = False) -> Session | None:
+        key = _key(token)
         with self._lock:
-            session = self._sessions.get(token)
-            if session and session.expires_at <= self._clock():
-                self._sessions.pop(token)
+            session = self._sessions.get(key)
+            now = self._clock()
+            if session and session.expired(now):
+                del self._sessions[key]
                 return None
+            if session and refresh:
+                session = replace(session, idle_until=now + IDLE_SECONDS)
+                self._sessions[key] = session
             return session
 
     def revoke(self, token: str) -> None:
         with self._lock:
-            self._sessions.pop(token, None)
+            self._sessions.pop(_key(token), None)

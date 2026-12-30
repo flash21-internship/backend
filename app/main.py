@@ -37,6 +37,8 @@ def create_app() -> FastAPI:
             )
             raise
         response.headers[errors.REQUEST_ID] = request.state.request_id
+        if request.url.path.startswith("/api/auth/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     header = {errors.REQUEST_ID: {"schema": {"type": "string", "format": "uuid"}}}

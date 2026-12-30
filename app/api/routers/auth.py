@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.api.dependencies import (
@@ -8,7 +8,9 @@ from app.api.dependencies import (
     check_origin,
     reject_credentials,
 )
+from app.api.errors import ErrorDetail, ErrorResponse
 from app.auth import SESSION_SECONDS, Session
+from app.login_limits import LoginLimited
 
 router = APIRouter(prefix="/auth", tags=["인증"])
 
@@ -26,7 +28,6 @@ class Identity(BaseModel):
 
 
 def identity_response(session: Session, response: Response) -> Identity:
-    response.headers["Cache-Control"] = "no-store"
     return Identity(
         user_id=session.user_id,
         display_name=session.display_name,
@@ -39,11 +40,35 @@ def me(session: CurrentSession, response: Response) -> Identity:
     return identity_response(session, response)
 
 
-@router.post("/login", dependencies=[Depends(check_origin)], summary="로그인")
+@router.post(
+    "/login",
+    dependencies=[Depends(check_origin)],
+    summary="로그인",
+    responses={
+        429: {
+            "model": ErrorResponse,
+            "headers": {"Retry-After": {"schema": {"type": "integer"}}},
+        }
+    },
+)
 def login(body: Login, request: Request, response: Response, auth: Auth) -> Identity:
-    result = auth.login(
-        body.username, body.password.get_secret_value(), request.cookies.get(COOKIE)
-    )
+    try:
+        result = auth.login(
+            body.username,
+            body.password.get_secret_value(),
+            request.cookies.get(COOKIE),
+            peer=request.client.host if request.client else "unknown",
+        )
+    except LoginLimited as exc:
+        raise HTTPException(
+            429,
+            ErrorDetail(
+                code="LOGIN_LIMITED",
+                message="잠시 후 다시 로그인해 주세요.",
+                retryable=True,
+            ),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from None
     if result is None:
         reject_credentials()
     token, session = result

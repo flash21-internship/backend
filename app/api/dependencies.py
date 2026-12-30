@@ -1,6 +1,5 @@
-from typing import Never
 from secrets import compare_digest
-from typing import Annotated
+from typing import Annotated, Never
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import APIKeyCookie
@@ -35,16 +34,24 @@ def check_origin(request: Request, auth: Auth):
 def current_session(
     request: Request, auth: Auth, token: Annotated[str | None, Depends(cookie)]
 ) -> Session:
-    session = auth.get(token or "")
+    if not token:
+        reject_credentials()
+    session = auth.get(token)
     if session is None:
         reject_credentials()
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         check_origin(request, auth)
-        csrf = request.headers.get("X-CSRF-Token", "")
-        if not csrf.isascii() or not compare_digest(csrf, session.csrf_token):
+        values = request.headers.getlist("X-CSRF-Token")
+        if (
+            len(values) != 1
+            or not values[0].isascii()
+            or not compare_digest(values[0], session.csrf_token)
+        ):
             raise HTTPException(
                 403, ErrorDetail(code="FORBIDDEN", message="요청 검증에 실패했습니다.")
             )
+    if auth.get(token, refresh=True) is None:
+        reject_credentials()
     return session
 
 

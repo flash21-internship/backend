@@ -159,7 +159,7 @@ def test_isolation(client):
 def test_default_and_invalid_configuration(monkeypatch):
     monkeypatch.delenv("AUTH_USERS_JSON", raising=False)
     monkeypatch.delenv("AUTH_ORIGIN", raising=False)
-    assert AuthService.from_env().login("demo", "demo", None) is None
+    assert AuthService.from_env().login("demo", "demo", None, peer="local") is None
     monkeypatch.setenv("AUTH_ORIGIN", "http://external.example")
     with pytest.raises(ValueError, match="AUTH_ORIGIN"):
         AuthService.from_env()
@@ -168,3 +168,66 @@ def test_default_and_invalid_configuration(monkeypatch):
     with pytest.raises(ValueError, match="AUTH_USERS_JSON") as error:
         AuthService.from_env()
     assert "private" not in str(error.value)
+
+
+def test_login_limit_and_recovery(client, monkeypatch):
+    from app.login_limits import PER_USERNAME, WINDOW_SECONDS
+
+    now = [0]
+    monkeypatch.setattr(client.app.state.auth._limits, "_clock", lambda: now[0])
+    for _ in range(PER_USERNAME):
+        response = client.post("/api/auth/login", json={**LOGIN, "password": "wrong"})
+        assert response.status_code == 401
+    blocked = client.post("/api/auth/login", json=LOGIN)
+    assert blocked.status_code == 429
+    assert blocked.headers["retry-after"] == str(WINDOW_SECONDS)
+    assert blocked.headers["cache-control"] == "no-store"
+    assert blocked.json()["error"]["code"] == "LOGIN_LIMITED"
+    assert "session" not in client.cookies
+    login(client, "bob")
+    now[0] += WINDOW_SECONDS
+    login(client)
+
+
+def test_idle_expiry_and_absolute_deadline(client, monkeypatch):
+    from app.auth import IDLE_SECONDS
+
+    now = [0]
+    monkeypatch.setattr(client.app.state.auth, "_clock", lambda: now[0])
+    login(client)
+    now[0] += IDLE_SECONDS - 1
+    assert client.get("/api/auth/me").status_code == 200
+    now[0] += IDLE_SECONDS - 1
+    assert client.post("/api/auth/logout").status_code == 403
+    now[0] += 1
+    assert client.get("/api/auth/me").status_code == 401
+    login(client)
+    deadline = now[0] + SESSION_SECONDS
+    while now[0] + IDLE_SECONDS // 2 < deadline:
+        now[0] += IDLE_SECONDS // 2
+        assert client.get("/api/auth/me").status_code == 200
+    now[0] = deadline
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_max_sessions_per_user(client):
+    from app.auth import MAX_SESSIONS
+
+    service = client.app.state.auth
+    login(client, "bob")
+    other = client.cookies["session"]
+    tokens = []
+    for _ in range(MAX_SESSIONS + 1):
+        client.cookies.clear()
+        login(client)
+        tokens.append(client.cookies["session"])
+    assert service.get(tokens[0]) is None
+    assert service.get(other) is not None
+    assert all(service.get(token) for token in tokens[1:])
+
+
+def test_duplicate_csrf_rejected(client):
+    csrf = login(client).json()["csrf_token"]
+    response = client.post("/api/auth/logout", headers=[("X-CSRF-Token", csrf)] * 2)
+    assert response.status_code == 403
+    assert client.get("/api/auth/me").status_code == 200

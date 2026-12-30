@@ -5,7 +5,8 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import APIKeyCookie
 
 from app.api.errors import ErrorDetail
-from app.auth import AuthService, Session
+from app.auth.models import Session
+from app.auth.service import AuthService
 
 COOKIE = "session"
 cookie = APIKeyCookie(name=COOKIE, auto_error=False)

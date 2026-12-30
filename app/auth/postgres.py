@@ -6,7 +6,8 @@ from pathlib import Path
 
 import psycopg
 
-from app.auth_models import (
+from app.auth.limits import PER_PEER, PER_USERNAME, TOTAL, WINDOW_SECONDS, LoginLimited
+from app.auth.models import (
     IDLE_SECONDS,
     MAX_SESSIONS,
     SESSION_SECONDS,
@@ -14,7 +15,6 @@ from app.auth_models import (
     Session,
     token_digest,
 )
-from app.login_limits import PER_PEER, PER_USERNAME, TOTAL, WINDOW_SECONDS, LoginLimited
 
 
 class AuthUnavailable(Exception):
@@ -33,7 +33,7 @@ def connection():
 
 
 def migrate():
-    directory = Path(__file__).with_name("migrations")
+    directory = Path(__file__).parents[1] / "migrations"
     with connection() as conn:
         for name in ("001_auth.sql", "002_conversations.sql", "003_first_search.sql"):
             conn.execute((directory / name).read_text(encoding="utf-8"))

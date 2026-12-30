@@ -5,8 +5,8 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app import conversations
-from app.auth_db import create_user
+from app.auth.postgres import create_user
+from app.conversations import repository as conversations
 from app.main import create_app
 
 ROOT = "/api/conversations"

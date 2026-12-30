@@ -5,8 +5,8 @@ from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import CurrentSession, require_owner
-from app.auth import AuthService
-from app.auth_models import SESSION_SECONDS
+from app.auth.models import SESSION_SECONDS
+from app.auth.service import AuthService
 from app.main import create_app
 
 ORIGIN = "https://demo.example"
@@ -174,7 +174,7 @@ def test_default_and_invalid_configuration(monkeypatch):
 
 
 def test_login_limit_and_recovery(client, monkeypatch):
-    from app.login_limits import PER_USERNAME, WINDOW_SECONDS
+    from app.auth.limits import PER_USERNAME, WINDOW_SECONDS
 
     now = [0]
     monkeypatch.setattr(client.app.state.auth.store._limits, "_clock", lambda: now[0])
@@ -193,7 +193,7 @@ def test_login_limit_and_recovery(client, monkeypatch):
 
 
 def test_idle_expiry_and_absolute_deadline(client, monkeypatch):
-    from app.auth_models import IDLE_SECONDS
+    from app.auth.models import IDLE_SECONDS
 
     now = [0]
     monkeypatch.setattr(client.app.state.auth.store, "_clock", lambda: now[0])
@@ -214,7 +214,7 @@ def test_idle_expiry_and_absolute_deadline(client, monkeypatch):
 
 
 def test_max_sessions_per_user(client):
-    from app.auth_models import MAX_SESSIONS
+    from app.auth.models import MAX_SESSIONS
 
     service = client.app.state.auth
     login(client, "bob")

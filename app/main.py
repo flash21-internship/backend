@@ -7,8 +7,8 @@ from starlette.exceptions import HTTPException
 
 from app.api import errors
 from app.api.routers import auth, conversations, health, search
-from app.auth import AuthService
-from app.auth_db import AuthUnavailable
+from app.auth.postgres import AuthUnavailable
+from app.auth.service import AuthService
 
 logger = logging.getLogger(__name__)
 

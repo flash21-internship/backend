@@ -3,7 +3,7 @@
 import argparse
 from getpass import getpass
 
-from app.auth_db import AuthUnavailable, create_user, migrate
+from app.auth.postgres import AuthUnavailable, create_user, migrate
 
 
 def main():

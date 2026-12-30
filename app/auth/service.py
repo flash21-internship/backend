@@ -12,8 +12,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from pydantic import TypeAdapter
 
-from app.auth_db import PostgresStore
-from app.auth_models import (
+from app.auth.limits import LoginLimited, LoginLimits
+from app.auth.models import (
     IDLE_SECONDS,
     MAX_SESSIONS,
     SESSION_SECONDS,
@@ -21,7 +21,7 @@ from app.auth_models import (
     Session,
     token_digest,
 )
-from app.login_limits import LoginLimited, LoginLimits
+from app.auth.postgres import PostgresStore
 
 _hasher = PasswordHasher()
 # Bound the memory used by concurrent Argon2 verifications.

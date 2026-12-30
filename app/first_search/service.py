@@ -5,8 +5,14 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from app import conversations as db
-from app.criteria import Confirmed, Criteria, Draft, Extractor, SearchService
+from app.conversations import repository as db
+from app.first_search.contracts import (
+    Confirmed,
+    Criteria,
+    Draft,
+    Extractor,
+    SearchService,
+)
 
 
 class StaleVersion(Exception):

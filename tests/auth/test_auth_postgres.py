@@ -4,9 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 
-from app.auth import MAX_SESSIONS, AuthService
-from app.auth_db import PostgresStore, create_user
-from app.login_limits import PER_USERNAME, LoginLimited
+from app.auth.limits import PER_USERNAME, LoginLimited
+from app.auth.models import MAX_SESSIONS
+from app.auth.postgres import PostgresStore, create_user
+from app.auth.service import AuthService
 from app.main import create_app
 
 ORIGIN = "https://test.example"

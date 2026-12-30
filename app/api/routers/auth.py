@@ -9,8 +9,8 @@ from app.api.dependencies import (
     reject_credentials,
 )
 from app.api.errors import ErrorDetail, ErrorResponse
-from app.auth_models import SESSION_SECONDS, Session
-from app.login_limits import LoginLimited
+from app.auth.limits import LoginLimited
+from app.auth.models import SESSION_SECONDS, Session
 
 router = APIRouter(prefix="/auth", tags=["인증"])
 

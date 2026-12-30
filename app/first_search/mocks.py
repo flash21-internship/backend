@@ -4,7 +4,7 @@ import re
 from calendar import monthrange
 from datetime import date
 
-from app.criteria import Criteria, Evidence, Group, Matches, Row, Unknown
+from app.first_search.contracts import Criteria, Evidence, Group, Matches, Row, Unknown
 
 # Only distinct qualifying first-author papers are listed. None marks missing
 # publication date or authorship. A paper with no qualifying data is omitted.

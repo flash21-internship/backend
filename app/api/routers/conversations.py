@@ -5,13 +5,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app import conversations as db
-from app import first_search as flow
 from app.api.dependencies import Auth, CurrentSession
 from app.api.errors import ErrorDetail, ErrorResponse, error_response
-from app.auth_db import PostgresStore
-from app.criteria import Draft, ReferenceDate, SearchRejected
-from app.mock_services import MockAI, MockSearch
+from app.auth.postgres import PostgresStore
+from app.conversations import repository as db
+from app.first_search import service as flow
+from app.first_search.contracts import Draft, ReferenceDate, SearchRejected
+from app.first_search.mocks import MockAI, MockSearch
 
 
 def services():

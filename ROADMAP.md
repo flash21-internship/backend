@@ -1,77 +1,78 @@
 # 백엔드 개발 로드맵
 
-첫 통합 목표는 **질문 → 조건 확인 → SQL 조회 → 근거가 포함된 결과 표**다. [README](README.md)의 역할 분담에 따라 B는 대화와 상태 관리, C는 데이터와 검색을 맡는다. 작업 번호는 각 담당자의 개발 순서를 나타낸다.
+[API 명세서](docs/API.md) · [대화와 메시지](docs/CONVERSATIONS.md) · [첫 검색 시연](docs/FIRST_SEARCH.md) · [담당자별 협의 안건](docs/MILESTONES.md)
 
-[PR #3](https://github.com/flash21-internship/backend/pull/3)으로 main에 추가된 FastAPI 앱, `/api/health`, `/api/status`, pytest와 Docker 실행 검사를 출발점으로 삼는다. 원천 DB는 전달 대기 중이다. **B는 모의 검색 응답으로, C는 가상 교수·논문 데이터로 개발을 시작한다.**
+**M1 첫 검색은 이전 시연 버전에서 검증했다. 현재는 DB 검색 회귀 테스트와 새 UI 검증이 남았다.** 문서 기준은 [dev e7499f4](https://github.com/flash21-internship/backend/tree/e7499f4)다. [#25 테스트](https://github.com/flash21-internship/backend/actions/runs/52702263462)에서 31건이 실패했다. 아래 체크는 구현 범위를 나타내며 릴리스 여부는 3절에서 관리한다.
 
-## 1. 병렬 개발 순서
-
-```mermaid
-flowchart TD
-    START["Agree on search inputs and expected results"]
-    subgraph B["B - Application and conversation"]
-        B1["B-01 to B-02 - API and access control"]
-        B2["B-03 to B-04 - Messages and criteria"]
-        B1 --> B2
-    end
-    subgraph C["C - Data and search"]
-        C1["C-01 to C-02 - Fixtures and data access"]
-        C2["C-03 to C-05 - Build, validate and run SQL"]
-        C1 --> C2
-    end
-    START --> B1
-    START --> C1
-    B2 --> M1["M1 - First search with synthetic data"]
-    C2 --> M1
-    M1 --> B3["B-05 to B-06 - Candidate sets and history"]
-    M1 --> C3["C-06 - Enforce search scope"]
-    B3 --> M2["M2 - Follow-up search and reset"]
-    C3 --> M2
-    M2 --> B4["B-07 to B-09 - Documents, recovery and API tests"]
-    M2 --> C4["C-07 to C-09 - Vectors, evidence and evaluation"]
-    B4 --> M3["M3 - End-to-end demo"]
-    C4 --> M3
-```
-
-원천 DB 수령은 별도 일정으로 관리한다. 수령 전에도 M3까지 가상 데이터로 검증할 수 있다. 실제 연동 완료 여부는 5절의 기준으로 따로 기록한다.
-
-## 2. 공통 선행 작업과 B–C 인터페이스
-
-- [ ] 같은 가상 질문에 대한 조건 JSON, 기대 후보 ID 집합, 근거 ID를 함께 작성한다. 필수·우대, AND/OR, 기준일, 확인 불가를 구분한다.
-- [ ] 정상, 빈 결과, 접근 불가, SQL 거부, 시간 초과 응답 예시를 고정한다. API나 조건 JSON을 변경할 때 관련 담당자가 예시와 함께 검토한다.
-- [ ] B는 아래 인터페이스의 모의 구현을 사용하고 C는 같은 입력과 기대값으로 실제 조회 구현을 검증한다.
-
-### 내부 호출 규격 제안
-
-```python
-class SearchService(Protocol):
-    async def search(
-        self,
-        criteria: SearchCriteria,
-        scope: SearchScope,
-        pagination: Pagination,
-    ) -> SearchResult: ...
-```
-
-| 객체 | 전달 방향 | 역할 |
+| 단계 | 현재 범위 | 다음 확인 사항 |
 |---|---|---|
-| `SearchCriteria` | B → C | 사용자가 확정한 조건, 조건 버전, 기준일, 필요한 경우 검증 전 AI 생성 SQL |
-| `SearchScope` | B → C | 서버가 확인한 사용자·대화 ID, 기본 후보군 버전, 선택한 기준 결과 ID |
-| `Pagination` | B → C | 페이지 크기와 다음 페이지 기준값 |
-| `SearchResult` | C → B | 전체 건수, 전체 후보 집합 참조, 현재 페이지 행, 근거 ID, 확인 불가 항목 |
+| M1 첫 검색 | 로그인 → 질문 → 조건 수정·확정 → SQL 검색 → 근거 확인과 결과 복원 | 새 UI에서 동일한 시연을 반복하고 최종 커밋과 CI 확인 |
+| M2 후속 검색 | 현재는 최초 검색 결과 저장·재조회까지 지원 | 기본 후보군과 직전 결과 중 검색 범위를 선택하고 강제 |
+| M3 문서와 대화 복원 | 문서·벡터 검색과 새 대화 복원은 계획 단계 | 원문 근거, 파일 소유권, 컨텍스트 한도 및 복원 검증 |
 
-B가 대화 소유권을 확인하고 검색 범위를 결정하면 C가 조회 시 그 범위를 강제한다. C는 전체 결과 집합을 다시 참조할 수 있게 반환하고 B는 그 참조를 대화의 결과 번호에 연결한다. 화면에 표시된 첫 페이지를 전체 후보군으로 저장하지 않는다.
+## 1. M1 구현 현황
 
-## 3. B - 대화와 상태 관리
+### B · 인증, 대화와 상태 관리
 
-### M1까지
+- [x] **B-01 API 기반** — 상태 확인, FastAPI 라우터, 요청 ID, 공통 오류 형식과 OpenAPI를 제공한다. [#5](https://github.com/flash21-internship/backend/pull/5)
+- [x] **B-02 인증과 권한** — PostgreSQL 계정·세션·로그인 제한, Origin·CSRF 확인, 사용자별 대화와 결과 접근 검사를 적용한다.
+- [x] **B-03 대화와 메시지** — 대화 생성과 조회, 메시지 저장과 이력 조회, 커서 페이지 이동, 요청 키 기반 중복 방지를 지원한다. [B-02~04 통합 #10](https://github.com/flash21-internship/backend/pull/10)
+- [x] **B-04 조건과 첫 검색** — 등록된 질문에서 조건 초안을 만들고 수정·취소·확정한다. 검색 결과 전체, 근거와 출처를 저장하고 페이지별로 반환한다. [#19](https://github.com/flash21-internship/backend/pull/19) · [#23](https://github.com/flash21-internship/backend/pull/23) · [#24](https://github.com/flash21-internship/backend/pull/24)
 
-- [ ] **B-01 API 기반** — 기존 FastAPI 앱에 라우터, 요청 ID, 공통 오류 응답, OpenAPI 예시를 추가한다. 기존 상태 확인 API의 응답을 유지한다.
-- [ ] **B-02 인증과 권한** — 로그인과 사용자별 접근 검사를 구현한다. 다른 사용자의 대화·문서·결과 조회가 거부되는지 확인한다.
-- [ ] **B-03 대화와 메시지** — 대화 생성·조회와 메시지 저장을 구현한다. 같은 요청을 재시도해도 메시지가 중복되지 않게 한다.
-- [ ] **B-04 조건과 첫 검색** — AI 응답을 검증하고 조건 수정·확정을 처리한다. 검색 서비스를 호출해 결과 표와 근거를 반환한다.
+### C · 데이터와 검색
 
-### M2부터 M3까지
+- [x] **C-01 가상 데이터** — [스키마](db/schema.sql), [시드](db/seed.sql), [질문별 정답과 근거](db/expected.json)를 제공한다.
+- [x] **C-02 데이터 접근** — 논리 테이블과 별도 매핑 파일을 사용해 가상 DB와 회사 테스트 DB를 같은 검색 코드로 조회한다. [#13](https://github.com/flash21-internship/backend/pull/13)
+- [x] **C-03 SQL 조립** — 필수·우대 조건, AND/OR, 기준일과 기간을 매개변수화한 SQL로 변환한다. [#14](https://github.com/flash21-internship/backend/pull/14)
+- [x] **C-04 SQL 검증** — sqlglot으로 단일 조회문과 허용된 대상·함수를 검사하고 스키마 직접 지정과 쓰기를 거부한다. [#17](https://github.com/flash21-internship/backend/pull/17)
+- [x] **C-05 SQL 실행** — 검색 전용 읽기 연결에 시간·건수 제한을 적용하고 충족 결과, 근거와 확인 불가 사유를 반환한다. [#18](https://github.com/flash21-internship/backend/pull/18)
+
+## 2. 현재 B·C 인터페이스
+
+[공통 모델](app/first_search/contracts.py) · [B의 검색 흐름](app/first_search/service.py) · [C의 DB 검색](app/search/service.py)
+
+| 순서 | 호출 또는 처리 | 담당 |
+|---|---|---|
+| 1 | `Extractor.extract(content, as_of)`가 조건을 반환하면 초안을 만든다. 인식하지 못한 메시지도 저장한다. | B, 현재 MockAI |
+| 2 | `SearchService.unavailable(criteria)`로 판정 불가능한 조건을 확인한다. 필수 AND는 모든 갈래, OR는 한 갈래 이상 판정할 수 있어야 확정한다. | B·C |
+| 3 | B가 소유권과 최신 확정 버전을 검사한다. 한 대화에서 동시에 한 건만 검색한다. | B |
+| 4 | `SearchService.search(criteria)`가 `Matches`의 `items`와 `unverifiable`을 반환한다. | C 또는 모의 검색 |
+| 5 | B가 지원서 ID 중복과 근거의 조건 참조를 검증하고 전체 결과를 저장한다. 조회 시 같은 버전의 결과를 페이지로 나눈다. | B |
+
+- `FIRST_SEARCH_BACKEND` 기본값은 `mock`이다. `database`에서는 C의 SQL 조회를 실행한다. 두 모드 모두 기본 추출기는 MockAI다. HTTP 검색 요청은 `scope.type=initial`만 받는다.
+- 지원서 한 건이 결과 한 행이다. `application_id`는 문자열로 유지한다. 확인 불가 사유는 조건별로 돌려주고 지원서 수는 중복 없이 센다.
+- DB 검색 기본값은 `SEARCH_TIMEOUT_MS=5000`, `SEARCH_MAX_ROWS=5000`이다. 첫 검색의 건수 제한은 필수 조건 충족 지원서에 적용한다. 확인 불가 목록의 별도 상한은 미정이다.
+
+## 3. M1 검증 기록과 남은 작업
+
+[백엔드 #20 시연 결과](https://github.com/flash21-internship/backend/pull/20) · [프론트엔드 #10 화면 검증](https://github.com/flash21-internship/frontend/pull/10)
+
+| 검증 범위 | 확인한 결과 |
+|---|---|
+| 회사 PostgreSQL의 마스킹된 테스트 데이터 | 백엔드 `4b72e8e`, 프론트엔드 `a17fc99`, 검색 기준일 `2026-12-31`. 시연 질문 7개와 조건 수정 1회 모두 `source=database` |
+| 원본과 독립 대조한 두 조건 | 최근 2년 SCIE 1저자 1편 이상은 지원서 13건·근거 25건, 2편 이상은 7건·19건. 직접 질문과 편수 수정 결과 일치 |
+| 화면과 오류 복구 | 정상 0건과 확인 불가 분리, 근거·페이지 이동, 새로고침 복원, 한도 초과 422, 시간 초과 504 후 재시도, 로그아웃 확인 |
+
+위 건수는 해당 테스트 데이터 기준이다. 로그인·대화·결과 저장은 임시 PostgreSQL에서 검증했다. 가상 시드의 기대값과 회사 DB 결과는 구분한다. 접속 정보, 매핑 원문과 개인정보는 저장소에 올리지 않는다.
+
+### M1 릴리스 전
+
+- [ ] **C** — #25에서 확인된 검색 오류를 해결하고 DB 통합 테스트를 다시 통과한다. 확인 불가 사유 생성과 SCIE 편수 변경 결과를 함께 검증한다.
+
+- [ ] **A·B** — 새 UI에서 로그인부터 로그아웃까지 재검증한다. 질문 7개, 조건 수정, 확인 불가, 근거, 페이지 이동, 복원과 오류 재시도를 포함한다.
+- [ ] **B·C** — 나머지 시연 질문 5개의 기대 지원서와 근거를 대조하고 데이터 버전, SQL 실행 시간과 API 응답 시간을 구분해 기록한다.
+- [ ] **A·B·C** — 최종 `dev` 변경분과 양쪽 CI를 확인하고 검증한 커밋을 릴리스 PR에 기록한다. 검색 규격이 바뀌면 영향을 받는 시나리오를 다시 실행한다.
+
+### 협의 및 운영 준비
+
+- **B·C·D** — [#25](https://github.com/flash21-internship/backend/pull/25)에서 논문 인정 범위, 계열, 재질문 응답 필드가 추가됐다. 업무 인정 기준과 대화 중 조건 누적·재질문 흐름을 합의한다.
+- **B·D** — 실제 AI의 조건 JSON, 모호한 표현과 실패 응답을 합의한다. AI 생성 SQL의 허용 범위는 C와 검토한다.
+- **B·C·업무 담당자** — 공고별 조회 권한, 지원서 번호의 유일 범위, 저자 인정과 경력 산정 기준을 정한다.
+- **A·B·C** — 운영 DB 역할과 마이그레이션 순서, HTTPS 프록시, 세션과 로그인 제한을 배포 환경에서 확인한다.
+
+## 4. M2·M3 개발 계획
+
+### B · 후보군, 이력과 대화 복원
 
 - [ ] **B-05 기본 후보군** — 대화, 확정 조건 버전, 기본 후보군을 연결한다. 필수 조건 변경을 취소하면 기존 상태를 유지하고 확정하면 새 버전을 만든다.
 - [ ] **B-06 결과 이력** — R1·R2의 기준 결과, 후보군 버전, 근거를 저장한다. 기본 후보군 복귀 시 이력을 보존하고 실패한 검색으로 직전 성공 결과를 덮어쓰지 않는다.
@@ -79,44 +80,14 @@ B가 대화 소유권을 확인하고 검색 범위를 결정하면 C가 조회 
 - [ ] **B-08 대화 복원** — 16K 컨텍스트에서 응답 여유량을 고려해 입력을 잠근다. 새 대화에는 요약과 저장된 조건·후보군·결과 ID를 복원한다. 요약 실패 시 기존 대화에서 재시도할 수 있게 한다.
 - [ ] **B-09 API 테스트** — 소유권, 중복 요청, 조건 변경 취소, AI 지연, 잘못된 JSON과 새 대화 복원을 자동 검증한다.
 
-## 4. C - 데이터와 검색
-
-### M1까지
-
-- [ ] **C-01 가상 데이터** — 로컬 PostgreSQL과 pgvector를 준비한다. 동명이인, 공저, 중복, 누락값, 기간 경계가 있는 가상 교수·논문과 정답 ID를 만든다.
-- [ ] **C-02 데이터 접근 계층** — 원천 데이터 조회를 분리하고 가상 구현을 연결한다. 외부 API에 원천 테이블명이나 컬럼명을 노출하지 않는다.
-- [ ] **C-03 SQL 조립** — 필수·우대, AND/OR, 기준일과 기간 조건을 매개변수화된 SQL로 변환한다. AI 생성 SQL을 사용할 범위를 합의한다.
-- [ ] **C-04 SQL 검증** — sqlglot으로 단일 SELECT와 허용된 조회 대상을 검사한다. 직접 스키마 지정과 해석할 수 없는 SQL은 거부한다. 두 생성 경로에 동일한 실행 정책을 적용한다.
-- [ ] **C-05 SQL 실행** — 검색용 읽기 계정과 대화 저장 권한을 분리한다. 실행 시간과 반환 행 수를 제한하고 전체 건수와 페이지를 구분한다.
-
-### M2부터 M3까지
+### C · 검색 범위, 근거와 평가
 
 - [ ] **C-06 범위 강제** — 후속 조회를 기본 후보군 안으로 제한한다. 특정 결과에서 좁히는 요청에는 해당 결과와의 교집합을 적용한다.
 - [ ] **C-07 벡터 검색** — KURE-v3 응답의 1,024차원을 검증한다. pgvector 조회에도 동일한 접근 권한과 후보군 범위를 적용한다.
 - [ ] **C-08 근거 조회** — 교수와 논문·문서의 원문 ID를 연결한다. 공저와 중복 행을 처리하고 DB에서 확인할 수 없는 조건을 결과에 남긴다.
 - [ ] **C-09 검색 평가** — 질문별 정답 SQL을 준비한다. 후보 ID 집합과 근거를 비교하고 누락·과다 반환·집계 오류 및 SQL 실행 시간을 기록한다.
 
-## 5. 원천 DB 수령 전후 작업
-
-```mermaid
-flowchart TD
-    S[("Source DB received")] --> M["C - Map fields, keys and missing values"]
-    A["B - Verify access controls with fixtures"] --> G{"Mapping and access checks complete?"}
-    M --> G
-    G -->|No| F["Keep using synthetic data"]
-    G -->|Yes| Q["C - Connect read-only queries"]
-    Q --> V["B and C - Compare API output with reference SQL"]
-```
-
-| 시점 | B | C |
-|---|---|---|
-| 수령 전 | 모의 응답으로 대화·권한·상태 전이를 검증한다. | 가상 데이터와 정답 집합으로 검색을 검증한다. |
-| 수령 직후 | 누락 필드와 확인 불가 응답 처리를 점검한다. | 제공 방식, DB 종류, 인물·논문 키와 결측값을 확인하고 조건별 필드 대응표를 작성한다. |
-| 권한 검증 후 | 허용된 환경에서 API 응답과 사용자별 격리를 확인한다. | 원천 스키마 변경 없이 조회 모듈을 연결하고 정답 SQL을 대조한다. |
-
-실제 데이터와 접속 정보는 저장소에 올리지 않는다. 로그에 개인정보나 원문을 남기지 않는다. 실제 연동은 권한 검사와 대표 질의의 결과 대조를 모두 통과한 뒤 완료로 표시한다.
-
-## 6. 공동 마일스톤과 완료 기준
+## 5. 공동 마일스톤 완료 기준
 
 | 단계 | 시연 절차 | 통과 기준 |
 |---|---|---|
@@ -127,9 +98,3 @@ flowchart TD
 **M2 회귀 테스트** — 기본 후보군이 `{1, 2, 3}`, R1이 `{1, 2}`이고 추가 조건에 맞는 전체 인물이 `{2, 3, 4}`라면 R1에서 좁힌 결과는 `{2}`, 기본 후보군에서 다시 검색한 결과는 `{2, 3}`이다. 두 경우 모두 4는 포함되지 않는다.
 
 각 시연에서 데이터 버전, 질문, 기대 결과, 실제 결과, SQL과 API 응답 시간을 기록한다.
-
-## 7. 구현 전 합의할 사항
-
-- DB에서 필수 조건을 확인할 수 없을 때 후보군 확정을 보류할지, 사용자에게 확인된 조건만 적용할지 묻는 방식으로 진행할지 결정한다.
-- 후속 질문의 기준이 모호할 때 기본 후보군과 직전 결과 중 어느 범위를 사용할지 정한다.
-- SQL 실행 시간, 반환 행 수, 업로드 크기와 컨텍스트 잠금 기준은 설정값으로 관리하고 측정 결과에 따라 확정한다.

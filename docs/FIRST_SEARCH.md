@@ -13,7 +13,7 @@
 | 3 | `PATCH /criteria` | 선택 사항. draft_id와 revision에 as_of, required 또는 preferred를 추가한다. 그룹과 배열은 전체 교체한다. |
 | 4 | `POST /criteria/confirm` | 최신 draft_id와 revision을 보내 criteria_version을 받는다. 대신 `POST /criteria/cancel`을 호출하면 초안만 폐기하고 204를 반환한다. |
 | 5 | `POST /search` | 확정된 버전으로 최초 검색한다. 결과 전체와 근거를 저장한 뒤 첫 페이지를 반환한다. |
-| 6 | `GET /results/{result_id}?limit=2&cursor=...` | 직전 next_cursor를 URL 인코딩해 전달한다. 마지막 페이지의 커서는 null이다. |
+| 6 | `GET /results/{rid}?limit=2&cursor=...` | 직전 next_cursor를 URL 인코딩해 전달한다. 마지막 페이지의 커서는 null이다. |
 
 ## 검색 서비스 선택
 
@@ -22,7 +22,7 @@
 | 값 | 동작 |
 |---|---|
 | `mock` (기본) | C-05 없이 기존 가상 정답으로 검색한다. |
-| `database` | C-05 병합 후 `app.search.service.DatabaseSearch`를 사용한다. 검색 전용 DB 설정은 C의 설치 안내를 따른다. |
+| `database` | C-05의 `app.search.service.DatabaseSearch`를 사용한다. 검색 전용 DB 설정은 C의 설치 안내를 따른다. |
 
 알 수 없는 설정이나 `database` 선택 시 C-05 모듈 누락은 시작 오류다. 조회 실패 시 모의 결과로 대체하지 않는다. `source`는 검색 엔진을 나타내며 사용한 데이터가 가상인지 실데이터인지는 구분하지 않는다. 조건 추출은 두 모드 모두 기본적으로 `MockAI`를 사용한다. 향후 B에서 `create_app(extractor=...)`에 `Extractor` 구현을 주입할 수 있다. 원격 AI 호출은 아직 연결하지 않았다.
 
@@ -81,4 +81,4 @@
 
 기존 분야 단독 예시는 [가상 데이터](../db/seed.sql)의 분야별 지원서 번호를 사용한다. 예시 문장과 일치하지 않으면 일반 메시지로 저장한다. 제공되지 않는 검색 조합은 422 `MOCK_NOT_CONFIGURED`로 구분한다. 검색 결과가 실제로 0건인 예시는 201과 빈 배열을 반환한다.
 
-지원정보와 하위 테이블의 연결, 논문 집계, 코드 해석, 자연어 조건 추출은 구현 대상에서 제외했다. [M1 협의 안건](MILESTONES.md)에서 담당자와 규격을 확정한다.
+DB 모드의 지원서별 논문 집계와 코드 해석은 [C의 검색 모듈](../app/search/)에서 처리한다. 실제 자연어 조건 추출은 아직 연결하지 않았다. [M1 협의 안건](MILESTONES.md)에서 담당자와 규격을 확정한다.

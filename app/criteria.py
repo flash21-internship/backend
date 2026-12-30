@@ -1,0 +1,161 @@
+"""Validated contracts shared by the API and the replaceable M1 services."""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Annotated, Literal, Protocol
+from uuid import UUID
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+
+
+def check_date(value):
+    if type(value) is date or (
+        isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)
+    ):
+        return value
+    raise ValueError("Expected YYYY-MM-DD")
+
+
+ReferenceDate = Annotated[date, BeforeValidator(check_date)]
+
+
+class Contract(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Rule(Contract):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    field: Literal["research_field", "top_first_author_count", "sci_paper_count"]
+    operator: Literal["eq", "gte"]
+    value: (
+        Annotated[
+            str, Field(strict=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$")
+        ]
+        | Annotated[int, Field(strict=True, ge=0, le=100000)]
+    )
+    years: int | None = Field(default=None, strict=True, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def valid_rule(self):
+        if self.field == "research_field":
+            valid = (
+                self.operator == "eq"
+                and isinstance(self.value, str)
+                and self.years is None
+            )
+        else:
+            valid = (
+                self.operator == "gte"
+                and isinstance(self.value, int)
+                and (self.years is not None) == (self.field == "top_first_author_count")
+            )
+        if not valid:
+            raise ValueError("Invalid field, operator, value or period")
+        return self
+
+
+class Group(Contract):
+    op: Literal["and", "or"]
+    items: list[Rule | Group] = Field(min_length=1, max_length=20)
+
+    def rules(self, depth=1):
+        if depth > 4:
+            raise ValueError("Too many nested groups")
+        for item in self.items:
+            if isinstance(item, Rule):
+                yield item
+            else:
+                yield from item.rules(depth + 1)
+
+
+class Criteria(Contract):
+    as_of: ReferenceDate
+    required: Group
+    preferred: list[Rule] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def unique_rules(self):
+        ids = [r.id for r in (*self.required.rules(), *self.preferred)]
+        if len(ids) > 40 or len(ids) != len(set(ids)):
+            raise ValueError("Duplicate or excessive criteria")
+        return self
+
+
+class Unknown(Contract):
+    criterion_id: str
+    reason: str
+    professor_id: str | None = None
+
+
+class Draft(Criteria):
+    draft_id: UUID
+    revision: int
+    unverifiable: list[Unknown]
+
+
+class Confirmed(Criteria):
+    criteria_version: int
+    unverifiable: list[Unknown]
+
+
+class Selection(Contract):
+    draft_id: UUID
+    revision: int = Field(strict=True, ge=1)
+
+
+class Edit(Selection):
+    as_of: ReferenceDate | None = None
+    required: Group | None = None
+    preferred: list[Rule] | None = Field(default=None, max_length=20)
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        fields = self.model_fields_set - {"draft_id", "revision"}
+        if not fields or any(getattr(self, f) is None for f in fields):
+            raise ValueError("Supply at least one non-null change")
+        return self
+
+
+class Scope(Contract):
+    type: Literal["initial"]
+
+
+class Search(Contract):
+    criteria_version: int = Field(strict=True, ge=1)
+    scope: Scope
+    limit: int = Field(default=20, strict=True, ge=1, le=100)
+
+
+class Evidence(Contract):
+    id: str
+    type: Literal["profile", "paper"]
+    title: str
+    criterion_id: str
+
+
+class Row(Contract):
+    professor_id: str
+    name: str
+    research_field: str
+    evidence: list[Evidence] = Field(min_length=1)
+    matched_preferred: list[str]
+
+
+class Matches(Contract):
+    items: list[Row]
+    unverifiable: list[Unknown]
+
+
+class Extractor(Protocol):
+    def extract(self, content: str, as_of: date) -> dict | None: ...
+
+
+class SearchService(Protocol):
+    def unavailable(self, criteria: Criteria) -> list[Unknown]: ...
+    def search(self, criteria: Criteria) -> Matches: ...
+
+
+class SearchRejected(Exception):
+    pass

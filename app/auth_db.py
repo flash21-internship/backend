@@ -35,7 +35,7 @@ def connection():
 def migrate():
     directory = Path(__file__).with_name("migrations")
     with connection() as conn:
-        for name in ("001_auth.sql", "002_conversations.sql"):
+        for name in ("001_auth.sql", "002_conversations.sql", "003_first_search.sql"):
             conn.execute((directory / name).read_text(encoding="utf-8"))
 
 

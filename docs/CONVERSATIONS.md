@@ -29,7 +29,7 @@ B-02의 PostgreSQL 세션을 사용한다. [인증 설정](../README.md#b-02-pos
 }
 ```
 
-본문은 공백만으로 구성할 수 없으며 최대 16,000자다. 기준일 생략 시 첫 저장 시점의 한국 날짜를 적용한다. 목록에서는 같은 ID가 `message_id`이고 `role`은 `user`다. AI 응답과 조건 카드 생성은 B-04에서 연결한다.
+본문은 공백만으로 구성할 수 없으며 최대 16,000자다. 기준일 생략 시 첫 저장 시점의 한국 날짜를 적용한다. 목록에서는 같은 ID가 `message_id`이고 `role`은 `user`다. 지원하는 검색 질문에는 [B-04 모의 조건 카드](FIRST_SEARCH.md)와 assistant_message_id가 추가된다.
 
 목록은 `items`와 `next_cursor`를 반환한다. 기본 limit는 20, 범위는 1~100이다. 다음 요청에 같은 목록의 next_cursor를 cursor로 전달하고 값이 null이면 종료한다.
 

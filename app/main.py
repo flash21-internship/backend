@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 
 from app.api import errors
-from app.api.routers import auth, conversations, health
+from app.api.routers import auth, conversations, health, search
 from app.auth import AuthService
 from app.auth_db import AuthUnavailable
 
@@ -80,6 +80,7 @@ def create_app() -> FastAPI:
     for error in conversations.ERRORS:
         app.add_exception_handler(error, conversations.conversation_error)
     app.include_router(conversations.router, prefix="/api")
+    app.include_router(search.router, prefix="/api")
     return app
 
 

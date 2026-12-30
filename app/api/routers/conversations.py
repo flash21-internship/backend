@@ -6,9 +6,19 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app import conversations as db
+from app import first_search as flow
 from app.api.dependencies import Auth, CurrentSession
 from app.api.errors import ErrorDetail, ErrorResponse, error_response
 from app.auth_db import PostgresStore
+from app.criteria import Draft, ReferenceDate, SearchRejected
+from app.mock_services import MockAI, MockSearch
+
+
+def services():
+    return flow.FirstSearch(MockAI(), MockSearch())
+
+
+Services = Annotated[flow.FirstSearch, Depends(services)]
 
 
 def owner(session: CurrentSession, auth: Auth) -> str:
@@ -52,11 +62,23 @@ router = APIRouter(
     prefix="/conversations",
     tags=["대화"],
     responses={
-        status: {"model": ErrorResponse} for status in (401, 403, 404, 409, 422, 503)
+        status: {"model": ErrorResponse}
+        for status in (401, 403, 404, 409, 422, 502, 503, 504)
     },
 )
 
 ERRORS = {
+    flow.InvalidAI: (502, "INVALID_AI_RESPONSE", "AI 조건 응답을 확인할 수 없습니다."),
+    flow.AITimeout: (504, "AI_TIMEOUT", "조건 추출 시간이 초과되었습니다."),
+    flow.SearchTimeout: (504, "SEARCH_TIMEOUT", "검색 시간이 초과되었습니다."),
+    flow.InvalidEdit: (422, "INVALID_INPUT", "조건 형식과 식별자를 확인해 주세요."),
+    flow.StaleVersion: (409, "STALE_VERSION", "현재 조건을 다시 확인해 주세요."),
+    flow.Unverifiable: (
+        422,
+        "UNVERIFIABLE_REQUIRED",
+        "확인 불가한 필수 조건을 수정해 주세요.",
+    ),
+    SearchRejected: (422, "SQL_REJECTED", "검색 조건을 다시 확인해 주세요."),
     db.NotFound: (404, "NOT_FOUND", "요청한 항목을 찾을 수 없습니다."),
     db.InvalidCursor: (422, "INVALID_INPUT", "목록의 커서를 확인해 주세요."),
     db.KeyConflict: (
@@ -81,7 +103,15 @@ async def conversation_error(request: Request, exc: Exception):
         ErrorDetail(
             code=code,
             message=message,
-            retryable=isinstance(exc, (db.InProgress, db.StorageUnavailable)),
+            retryable=isinstance(
+                exc,
+                (
+                    db.InProgress,
+                    db.StorageUnavailable,
+                    flow.AITimeout,
+                    flow.SearchTimeout,
+                ),
+            ),
         ),
     )
 
@@ -96,25 +126,13 @@ class CreateConversation(BaseModel):
 class CreateMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=16000, pattern=r"^[^\x00]+$")
-    as_of: date | None = None
+    as_of: ReferenceDate | None = None
 
     @field_validator("content")
     @classmethod
     def nonblank(cls, value: str):
         if not value.strip():
             raise ValueError("Empty message")
-        return value
-
-    @field_validator("as_of", mode="before")
-    @classmethod
-    def date_format(cls, value):
-        if value is not None and (
-            not isinstance(value, str)
-            or len(value) != 10
-            or value[4] != "-"
-            or value[7] != "-"
-        ):
-            raise ValueError("Expected YYYY-MM-DD")
         return value
 
 
@@ -129,6 +147,9 @@ class Conversation(BaseModel):
 
 
 class MessageCreated(BaseModel):
+    assistant_message_id: UUID | None = None
+    intent: Literal["search"] | None = None
+    draft: Draft | None = None
     user_message_id: UUID
     content: str
     as_of: date
@@ -136,6 +157,7 @@ class MessageCreated(BaseModel):
 
 
 class Message(BaseModel):
+    draft: Draft | None = None
     message_id: UUID
     role: Literal["user", "assistant"]
     content: str
@@ -176,8 +198,10 @@ def detail(cid: UUID, user_id: Owner):
     summary="사용자 메시지 저장",
     openapi_extra=CSRF_DOC,
 )
-def append(cid: UUID, body: CreateMessage, user_id: Owner, key: Key):
-    return db.append_message(user_id, cid, body.content, body.as_of, key)
+def append(cid: UUID, body: CreateMessage, user_id: Owner, key: Key, service: Services):
+    return db.append_message(
+        user_id, cid, body.content, body.as_of, key, on_saved=service.extract
+    )
 
 
 @router.get("/{cid}/messages", response_model=Page[Message], summary="메시지 이력")

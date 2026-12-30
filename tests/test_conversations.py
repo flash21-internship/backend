@@ -163,7 +163,7 @@ def test_simultaneous_retries(client, database):
     assert len(ids) == 1
     assert database.execute("SELECT count(*) FROM app.messages").fetchone() == (1,)
     with conversations.transaction() as pending:
-        conversations._reserve(pending, f"messages:{uid}:{cid}", "busy")
+        conversations.reserve(pending, f"messages:{uid}:{cid}", "busy")
         response = post(client, f"{ROOT}/{cid}/messages", "busy", {"content": "x"})
         assert response.status_code == 409 and response.json()["error"]["retryable"]
 

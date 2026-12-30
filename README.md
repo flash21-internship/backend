@@ -20,7 +20,7 @@
 채용 조건을 대화로 입력하거나 문서로 업로드하면, 조건에 맞는 교수를 찾아 근거와 함께 보여주는 채팅 서비스입니다.
 AI는 조건 검색만 돕고, 채용과 탈락은 사람이 결정합니다.
 
-> 현재 상태 확인, 세션 인증, [대화와 메시지 저장](docs/CONVERSATIONS.md)을 지원합니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
+> 현재 상태 확인, 세션 인증, [대화와 메시지 저장](docs/CONVERSATIONS.md), [조건 확인과 첫 모의 검색](docs/FIRST_SEARCH.md)을 지원합니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
 
 ## 전체 구조
 
@@ -91,7 +91,7 @@ export AUTH_ORIGIN=http://localhost:8000
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-- 마이그레이션은 관리자가 별도로 실행합니다. [001_auth.sql](app/migrations/001_auth.sql)과 [002_conversations.sql](app/migrations/002_conversations.sql)은 PostgreSQL 14 이상에서 `app` 스키마에만 적용하며 다시 실행해도 계정을 덮어쓰지 않습니다. 기존 동명 객체가 있는 DB는 구조를 먼저 확인하세요.
+- 마이그레이션은 관리자가 별도로 실행합니다. [001_auth.sql](app/migrations/001_auth.sql), [002_conversations.sql](app/migrations/002_conversations.sql), [003_first_search.sql](app/migrations/003_first_search.sql)은 PostgreSQL 14 이상에서 `app` 스키마에만 적용하며 다시 실행해도 계정을 덮어쓰지 않습니다. 기존 동명 객체가 있는 DB는 구조를 먼저 확인하세요.
 - 계정 생성 명령은 비밀번호를 두 번 입력받고 Argon2id 해시만 저장합니다. 동일 사용자명으로 다시 생성할 수 없습니다. 비밀번호 변경 또는 계정 비활성화 시 DB 트리거가 기존 세션을 폐기합니다.
 - API는 시작 시 DDL을 실행하지 않습니다. 인증 DB가 준비되지 않았거나 연결할 수 없으면 인증 요청에 503을 반환하며 메모리로 자동 전환하지 않습니다.
 - `AUTH_TEST_POSTGRES=1 python -m pytest`는 테스트별 임시 DB를 생성한 뒤 삭제합니다. 전용 테스트 클러스터에서만 CREATEDB 권한으로 실행합니다. 일반 `python -m pytest`는 DB 통합 테스트를 건너뜁니다.

@@ -41,7 +41,7 @@ def transaction():
         raise StorageUnavailable from None
 
 
-def _reserve(conn, scope, key):
+def reserve(conn, scope, key):
     # Matching retries get a 409 while the original request is uncommitted.
     row = conn.execute(
         "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
@@ -51,9 +51,9 @@ def _reserve(conn, scope, key):
         raise InProgress
 
 
-def _owned(conn, user_id, cid, *, writing=False):
+def owned(conn, user_id, cid, *, writing=False):
     # Serialize appends to one conversation so sequence order matches commit order.
-    sql = """SELECT id AS conversation_id, title, created_at FROM app.conversations
+    sql = """SELECT id AS conversation_id, title, created_at, criteria_version, candidate_version, active_result_id FROM app.conversations
              WHERE user_id=%s AND id=%s"""
     if writing:
         sql += " FOR UPDATE"
@@ -65,7 +65,7 @@ def _owned(conn, user_id, cid, *, writing=False):
 
 def create(user_id: str, title: str, key: str):
     with transaction() as conn:
-        _reserve(conn, f"user:{user_id}", key)
+        reserve(conn, f"user:{user_id}", key)
         existing = conn.execute(
             """
             SELECT id AS conversation_id, title, created_at FROM app.conversations
@@ -88,7 +88,7 @@ def create(user_id: str, title: str, key: str):
 
 def detail(user_id: str, cid: UUID):
     with transaction() as conn:
-        return _owned(conn, user_id, cid)
+        return owned(conn, user_id, cid)
 
 
 def _page(rows, limit, id_field):
@@ -111,7 +111,7 @@ def list_conversations(user_id: str, cursor: UUID | None, limit: int):
             before = anchor["position"]
         rows = conn.execute(
             """
-            SELECT id AS conversation_id, title, created_at FROM app.conversations
+            SELECT id AS conversation_id, title, created_at, criteria_version, candidate_version, active_result_id FROM app.conversations
             WHERE user_id=%s AND (%s::bigint IS NULL OR position < %s)
             ORDER BY position DESC LIMIT %s
         """,
@@ -120,10 +120,18 @@ def list_conversations(user_id: str, cursor: UUID | None, limit: int):
         return _page(rows, limit, "conversation_id")
 
 
-def append_message(user_id: str, cid: UUID, content: str, as_of: date | None, key: str):
+def append_message(
+    user_id: str,
+    cid: UUID,
+    content: str,
+    as_of: date | None,
+    key: str,
+    *,
+    on_saved=None,
+):
     with transaction() as conn:
-        _reserve(conn, f"messages:{user_id}:{cid}", key)
-        _owned(conn, user_id, cid, writing=True)
+        reserve(conn, f"messages:{user_id}:{cid}", key)
+        owned(conn, user_id, cid, writing=True)
         existing = conn.execute(
             """
             SELECT id AS user_message_id, content, requested_as_of, as_of, created_at
@@ -137,8 +145,17 @@ def append_message(user_id: str, cid: UUID, content: str, as_of: date | None, ke
                 or existing["content"] != content
             ):
                 raise KeyConflict
+            assistant = conn.execute(
+                """
+                SELECT id AS assistant_message_id,draft FROM app.messages
+                WHERE conversation_id=%s AND role='assistant' AND request_key=%s
+            """,
+                (cid, key),
+            ).fetchone()
+            if assistant:
+                existing.update(assistant, intent="search")
             return existing
-        return conn.execute(
+        message = conn.execute(
             """
             INSERT INTO app.messages(conversation_id,role,content,request_key,requested_as_of,as_of)
             VALUES (%s,'user',%s,%s,%s,COALESCE(%s::date,(clock_timestamp() AT TIME ZONE 'Asia/Seoul')::date))
@@ -147,10 +164,14 @@ def append_message(user_id: str, cid: UUID, content: str, as_of: date | None, ke
             (cid, content, key, as_of, as_of),
         ).fetchone()
 
+        if on_saved:
+            on_saved(conn, cid, key, message)
+        return message
+
 
 def list_messages(user_id: str, cid: UUID, cursor: UUID | None, limit: int):
     with transaction() as conn:
-        _owned(conn, user_id, cid)
+        owned(conn, user_id, cid)
         after = 0
         if cursor:
             anchor = conn.execute(
@@ -162,7 +183,7 @@ def list_messages(user_id: str, cid: UUID, cursor: UUID | None, limit: int):
             after = anchor["position"]
         rows = conn.execute(
             """
-            SELECT id AS message_id,role,content,as_of,created_at FROM app.messages
+            SELECT id AS message_id,role,content,as_of,created_at,draft FROM app.messages
             WHERE conversation_id=%s AND position > %s ORDER BY position LIMIT %s
         """,
             (cid, after, limit + 1),

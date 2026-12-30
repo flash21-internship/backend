@@ -15,15 +15,18 @@ logger = logging.getLogger(__name__)
 Connect = Callable[[], AbstractContextManager[psycopg.Connection]]
 
 
-def fetch(sql: str, params: dict | None = None, connect: Connect = source_db.connect) -> list[dict]:
+def fetch(
+    sql: str, params: dict | None = None, connect: Connect = source_db.connect, groups: int = 1
+) -> list[dict]:
     """전체 결과를 반환한다. 최대 행 수를 넘으면 일부만 돌려주지 않고 거부한다.
 
     페이지는 대화 쪽에서 나눈다. 여기서 자르면 첫 페이지가 전체 후보로 저장될 수 있다.
+    groups는 한도를 따로 적용할 묶음 수다. 묶음별 한도는 호출한 쪽에서 확인한다.
     """
     # 하위 쿼리의 ORDER BY 순서는 바깥에 정렬이나 조인이 없으면 PostgreSQL에서 유지된다.
     checked = guard.check(sql)
     try:
-        limit = search_limits.max_rows()
+        limit = search_limits.max_rows() * groups
         query = f"SELECT * FROM ({checked}) AS q LIMIT {limit + 1}"
         query = source_db.apply_mapping(query, bool(params))
         with connect() as conn, conn.cursor(row_factory=dict_row) as cur:

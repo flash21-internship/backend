@@ -1,7 +1,7 @@
 """B의 SearchService 규격을 실제 DB 조회로 구현한다."""
 
-from app import source_db
-from app.first_search.contracts import Criteria, Evidence, Matches, Row, Unknown
+from app import search_limits, source_db
+from app.first_search.contracts import Criteria, Evidence, Matches, Row, SearchRejected, Unknown
 from app.search import builder, runner
 
 TYPES = {"top_first_author_count": "paper", "degree": "degree", "career": "career"}
@@ -22,21 +22,28 @@ class DatabaseSearch:
         rules = builder.all_rules(criteria)
         preferred = {rule.id for rule in criteria.preferred}
         missing = self.unavailable(criteria)
-        undecidable = {issue.criterion_id for issue in missing}
+        undecidable = {issue.criterion_id: issue.reason for issue in missing}
+
+        # 충족과 확인 불가는 한도를 따로 센다. 어느 쪽도 일부만 돌려주지 않는다.
+        rows = runner.fetch(*builder.build(criteria), self.connect, groups=2)
+        met_count = sum(bool(row["verdict"]) for row in rows)
+        if max(met_count, len(rows) - met_count) > search_limits.max_rows():
+            raise SearchRejected("결과가 너무 많습니다. 조건을 좁혀 주세요.")
 
         items = []
-        for row in runner.fetch(*builder.build(criteria), self.connect):
+        for row in rows:
             apply_no = row["apply_no"]
             met = [(n, rule) for n, rule in enumerate(rules) if row[f"rule_{n}"]]
             missing += [
                 Unknown(
                     criterion_id=rule.id,
                     application_id=apply_no,
-                    reason="판정에 필요한 값이 없거나 해석할 수 없음",
+                    reason=undecidable.get(rule.id, "판정에 필요한 값이 없거나 해석할 수 없음"),
                 )
                 for n, rule in enumerate(rules)
                 if row[f"rule_{n}"] is None
-                and rule.id not in undecidable
+                # 기준이 없는 우대 조건은 모든 지원서가 같으므로 조건 단위로 한 번만 알린다.
+                and not (rule.id in undecidable and rule.id in preferred)
                 # 충족이 확정된 지원서는 결과에 영향이 없는 필수 조건을 다시 알리지 않는다.
                 and (rule.id in preferred) == bool(row["verdict"])
             ]

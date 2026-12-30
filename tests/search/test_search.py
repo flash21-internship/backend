@@ -70,6 +70,33 @@ def test_irrelevant_unknown_is_not_reported(db):
     assert unknown(matches) == {("p", "A05"), ("p", "A10")}
 
 
+def test_undecided_rule_does_not_hide_other_matches(db):
+    matches = search(db, criteria(ROBOTICS, SCI, op="or"))
+    robotics = {r.application_id for r in matches.items}
+    assert robotics == {"A02", "A04", "A09"}
+    held = {u.application_id for u in matches.unverifiable if u.application_id}
+    assert held == {f"A{n:02}" for n in range(1, 11)} - robotics
+    assert {(u.criterion_id, u.reason) for u in matches.unverifiable} == {("s", "SCI 계열 인정 기준이 정해지지 않음")}
+
+
+def test_every_unknown_reason_is_reported(db):
+    degree = {"id": "d", "field": "degree", "operator": "eq", "value": {"level": "박사", "major": "컴퓨터공학"}}
+    assert {("p", "A05"), ("d", "A05")} <= unknown(search(db, criteria(PAPER, degree)))
+
+
+def test_matches_and_unknowns_have_separate_limits(db, monkeypatch):
+    wanted = criteria(PAPER)  # 충족 5건, 확인 불가 3건
+    monkeypatch.setenv("SEARCH_MAX_ROWS", "5")
+    matches = search(db, wanted)
+    assert (len(matches.items), len(matches.unverifiable)) == (5, 3)
+    monkeypatch.setenv("SEARCH_MAX_ROWS", "4")  # 합계 8건은 4건씩 두 묶음에 들어가지만 충족이 한도를 넘는다.
+    with pytest.raises(SearchRejected):
+        search(db, wanted)
+    monkeypatch.setenv("SEARCH_MAX_ROWS", "6")  # 충족 3건, 확인 불가 7건
+    with pytest.raises(SearchRejected):
+        search(db, criteria(ROBOTICS, SCI, op="or"))
+
+
 def test_zero_threshold_still_has_evidence(db):
     matches = search(db, criteria({**PAPER, "value": 0}))
     assert len(matches.items) == 10 and all(row.evidence for row in matches.items)

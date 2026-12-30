@@ -15,8 +15,8 @@ def _positive(name: str, maximum: int) -> int:
 
 
 def max_rows() -> int:
-    # PostgreSQL LIMIT is bigint. The runner fetches one additional row.
-    return _positive("SEARCH_MAX_ROWS", 2**63 - 2)
+    # PostgreSQL LIMIT is bigint. The runner fetches up to two groups of rows and one more.
+    return _positive("SEARCH_MAX_ROWS", 2**62 - 1)
 
 
 def timeout_ms() -> int:

@@ -1,6 +1,6 @@
 # B-03 대화와 사용자 메시지
 
-B-02의 PostgreSQL 세션을 사용한다. [인증 설정](../README.md#b-02-postgresql-인증)에 따라 DB를 지정하고 기존 B-02 설치에서도 `python -m app.auth_admin migrate`를 다시 실행한다. 이 명령은 001과 002를 순서대로 적용한다. B-03에서 추가하는 테이블은 `app.conversations`와 `app.messages`다. 메모리 전용 로그인으로는 영속 대화에 접근할 수 없다.
+B-02의 PostgreSQL 세션을 사용한다. [인증 설정](../README.md#b-02-postgresql-인증)에 따라 DB를 지정하고 기존 B-02 설치에서도 `python -m app.auth_admin migrate`를 다시 실행한다. 이 명령은 등록된 마이그레이션을 순서대로 적용한다. B-03에서 추가하는 테이블은 `app.conversations`와 `app.messages`다. 메모리 전용 로그인으로는 영속 대화에 접근할 수 없다.
 
 ## 요청 순서
 

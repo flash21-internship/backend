@@ -137,3 +137,19 @@ HTTPS 출처에서는 Secure 쿠키를 사용합니다.
 - 출발지는 ASGI의 `request.client.host`입니다. 프록시가 있으면 신뢰할 프록시와 실제 클라이언트 주소 전달 설정을 배포 전에 확인합니다. 모든 요청이 한 주소로 전달되면 여러 사용자가 출발지 제한을 공유합니다.
 
 PostgreSQL 모드에서는 세션과 로그인 제한이 여러 서버 인스턴스 간에 공유됩니다. 만료된 세션은 조회에서 즉시 제외하고 다음 로그인 성공 시 정리합니다. 실데이터 사용 전 실제 대화·문서·결과의 소유권 검증을 완료해야 합니다.
+
+## B-02~B-04 코드 위치
+
+| 작업 | 소스 | 테스트 |
+|---|---|---|
+| 앱 생성과 관리자 명령 | `app/main.py`, `app/auth_admin.py` | `tests/api/` |
+| HTTP 라우터, 요청 의존성, 오류 변환 | `app/api/routers/`, `app/api/dependencies/`, `app/api/handlers.py` | `tests/api/` 및 기능별 API 테스트 |
+| B-02 인증과 세션 | `app/auth/` | `tests/auth/` |
+| B-03 대화와 메시지 | `app/conversations/` | `tests/conversations/` |
+| B-04 조건과 첫 검색 | `app/first_search/` | `tests/first_search/` |
+| PostgreSQL 연결과 마이그레이션 실행 | `app/db/`, `app/migrations/*.sql` | `tests/conftest.py`, `tests/integration/` |
+
+라우터 간에는 직접 가져오기를 피하고 공통 요청 검사는 `app/api/dependencies/`에 둡니다.
+검색 조건과 응답 계약은 `first_search/contracts.py`, 상태 변경은 `service.py`,
+저장 쿼리는 `repository.py`, 가상 데이터는 `mocks.py`에서 관리합니다.
+새 SQL은 `app/db/migrations.py`에 적용 순서대로 등록합니다.

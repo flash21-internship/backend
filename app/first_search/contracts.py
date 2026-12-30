@@ -30,6 +30,11 @@ Label = Annotated[
 ]
 
 
+ApplicationId = Annotated[
+    str, Field(strict=True, min_length=1, max_length=128, pattern=r"^[^\s\x00]+$")
+]
+
+
 class Degree(Contract):
     level: Label
     major: Label
@@ -38,6 +43,36 @@ class Degree(Contract):
 class Career(Contract):
     workplace: Label
     min_years: int = Field(strict=True, ge=1, le=100)
+    # 되물어 받은 답. 참이면 종료일이 빈 경력을 기준일까지 재직 중인 것으로 센다.
+    ongoing: bool = Field(default=False, strict=True)
+
+
+Index = Literal["SCIE", "SSCI", "A&HCI", "SCOPUS", "KCI"]
+FieldGroup = Literal["인문", "이공"]
+
+
+class Accepted(Contract):
+    """적은 모집 분야에 한해 index 논문을 counts_as 논문으로 인정한다."""
+
+    fields: list[Label] = Field(min_length=1, max_length=50)
+    index: Index
+    counts_as: Index
+
+
+class Papers(Contract):
+    """빈 목록은 제한 없음을 뜻한다. 주저자는 1저자와 교신저자를 함께 넣는다."""
+
+    min_count: int = Field(strict=True, ge=1, le=1000)
+    authors: list[Literal["1저자", "교신저자", "공동저자"]] = Field(default_factory=list, max_length=3)
+    indexes: list[Index] = Field(default_factory=list, max_length=5)
+    accepted: list[Accepted] = Field(default_factory=list, max_length=10)
+
+
+class GroupOfField(Contract):
+    """모집 분야의 계열. answers에는 계열을 알 수 없는 분야를 사용자에게 되물어 받은 답을 넣는다."""
+
+    group: FieldGroup
+    answers: dict[Label, FieldGroup] = Field(default_factory=dict, max_length=50)
 
 
 class Rule(Contract):
@@ -47,22 +82,30 @@ class Rule(Contract):
         "top_first_author_count",
         "scie_first_author_count",
         "sci_paper_count",
+        "paper_count",
+        "field_group",
         "degree",
         "career",
     ]
     operator: Literal["eq", "gte"]
-    value: Label | Degree | Career | Annotated[int, Field(strict=True, ge=0, le=100000)]
+    value: Label | Degree | Career | Papers | GroupOfField | Annotated[int, Field(strict=True, ge=0, le=100000)]
     years: int | None = Field(default=None, strict=True, ge=1, le=100)
+    # 확인 불가한 지원서를 되물어 받은 답(충족 여부). 이미 판정된 지원서의 결과는 바꾸지 않는다.
+    decisions: dict[ApplicationId, Annotated[bool, Field(strict=True)]] = Field(
+        default_factory=dict, max_length=5000
+    )
 
     @model_validator(mode="after")
     def valid_rule(self):
-        types = {"research_field": str, "degree": Degree, "career": Career}
+        types = {"research_field": str, "field_group": GroupOfField, "degree": Degree, "career": Career}
         if self.field in types:
             valid = (
                 self.operator == ("gte" if self.field == "career" else "eq")
                 and isinstance(self.value, types[self.field])
                 and self.years is None
             )
+        elif self.field == "paper_count":
+            valid = self.operator == "gte" and isinstance(self.value, Papers)
         else:
             valid = (
                 self.operator == "gte"
@@ -111,15 +154,23 @@ class Criteria(Contract):
         return self
 
 
-ApplicationId = Annotated[
-    str, Field(strict=True, min_length=1, max_length=128, pattern=r"^[^\s\x00]+$")
-]
+class Record(Contract):
+    id: str
+    title: str
 
 
 class Unknown(Contract):
+    """ask_group_of와 ask_ongoing이 없으면 지원서별로 되묻고, 답을 Rule.decisions에 넣어 다시 검색한다."""
+
     criterion_id: str
     reason: str
     application_id: ApplicationId | None = None
+    # 값이 있으면 이 모집 분야의 계열을 사용자에게 되묻고, 답을 GroupOfField.answers에 넣어 다시 검색한다.
+    ask_group_of: Label | None = None
+    # 참이면 종료일이 빈 경력을 재직 중으로 볼지 되묻고, 답을 Career.ongoing에 넣어 다시 검색한다.
+    ask_ongoing: bool = False
+    # 판정하지 못한 논문, 학위, 경력. 비어 있으면 해당 기록이 아니라 지원서의 정보가 없는 것이다.
+    records: list[Record] = Field(default_factory=list)
 
 
 class Draft(Criteria):

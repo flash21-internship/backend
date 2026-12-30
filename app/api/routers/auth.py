@@ -11,6 +11,7 @@ from app.api.dependencies.auth import (
 from app.api.errors import ErrorDetail, ErrorResponse
 from app.auth.limits import LoginLimited
 from app.auth.models import SESSION_SECONDS, Session
+from app.security.middleware import extract_client_ip
 
 router = APIRouter(prefix="/auth", tags=["인증"])
 
@@ -52,12 +53,21 @@ def me(session: CurrentSession, response: Response) -> Identity:
     },
 )
 def login(body: Login, request: Request, response: Response, auth: Auth) -> Identity:
+    artex_cfg = getattr(request.app.state, "artex_config", None)
+    trust_proxy = bool(getattr(artex_cfg, "trust_proxy", False))
+    trusted_hops = int(getattr(artex_cfg, "trusted_proxy_hops", 1))
+    peer = (
+        extract_client_ip(
+            request, trust_proxy=trust_proxy, trusted_proxy_hops=trusted_hops
+        )
+        or "unknown"
+    )
     try:
         result = auth.login(
             body.username,
             body.password.get_secret_value(),
             request.cookies.get(COOKIE),
-            peer=request.client.host if request.client else "unknown",
+            peer=peer,
         )
     except LoginLimited as exc:
         raise HTTPException(

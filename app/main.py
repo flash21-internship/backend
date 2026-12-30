@@ -9,15 +9,17 @@ from app.api import errors, handlers
 from app.api.routers import auth, conversations, health, search
 from app.auth.postgres import AuthUnavailable
 from app.auth.service import AuthService
+from app.security.middleware import docs_disabled_from_env, install_artex_guard
 
 logger = logging.getLogger(__name__)
 
 
 def create_app() -> FastAPI:
+    disable_docs = docs_disabled_from_env()
     app = FastAPI(
         title="backend",
-        docs_url="/api/docs",
-        openapi_url="/api/openapi.json",
+        docs_url=None if disable_docs else "/api/docs",
+        openapi_url=None if disable_docs else "/api/openapi.json",
         exception_handlers={
             HTTPException: errors.http_error,
             RequestValidationError: errors.invalid_input,
@@ -26,6 +28,9 @@ def create_app() -> FastAPI:
     )
 
     app.state.auth = AuthService.from_env()
+    # Register ARTEX guard before request_id so request_id runs outermost
+    # and stamps X-Request-ID on both normal and guard-blocked responses.
+    install_artex_guard(app)
 
     @app.exception_handler(AuthUnavailable)
     async def auth_unavailable(request: Request, exc: AuthUnavailable):
@@ -50,7 +55,9 @@ def create_app() -> FastAPI:
             )
             raise
         response.headers[errors.REQUEST_ID] = request.state.request_id
-        if request.scope["path"].startswith(("/api/auth/", "/api/conversations")):
+        if request.scope["path"].startswith(
+            ("/api/auth/", "/api/admin/", "/api/conversations")
+        ):
             response.headers["Cache-Control"] = "no-store"
         return response
 

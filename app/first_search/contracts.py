@@ -25,24 +25,41 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+Label = Annotated[
+    str, Field(strict=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$")
+]
+
+
+class Degree(Contract):
+    level: Label
+    major: Label
+
+
+class Career(Contract):
+    workplace: Label
+    min_years: int = Field(strict=True, ge=1, le=100)
+
+
 class Rule(Contract):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
-    field: Literal["research_field", "top_first_author_count", "sci_paper_count"]
+    field: Literal[
+        "research_field",
+        "top_first_author_count",
+        "sci_paper_count",
+        "degree",
+        "career",
+    ]
     operator: Literal["eq", "gte"]
-    value: (
-        Annotated[
-            str, Field(strict=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$")
-        ]
-        | Annotated[int, Field(strict=True, ge=0, le=100000)]
-    )
+    value: Label | Degree | Career | Annotated[int, Field(strict=True, ge=0, le=100000)]
     years: int | None = Field(default=None, strict=True, ge=1, le=100)
 
     @model_validator(mode="after")
     def valid_rule(self):
-        if self.field == "research_field":
+        types = {"research_field": str, "degree": Degree, "career": Career}
+        if self.field in types:
             valid = (
-                self.operator == "eq"
-                and isinstance(self.value, str)
+                self.operator == ("gte" if self.field == "career" else "eq")
+                and isinstance(self.value, types[self.field])
                 and self.years is None
             )
         else:
@@ -135,7 +152,7 @@ class Search(Contract):
 
 class Evidence(Contract):
     id: str
-    type: Literal["profile", "paper"]
+    type: Literal["profile", "paper", "degree", "career"]
     title: str
     criterion_id: str
 

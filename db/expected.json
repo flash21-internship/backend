@@ -1,5 +1,50 @@
 [
   {
+    "id": "scie-paper-2y",
+    "question": "최근 2년 내 SCIE 등재 학술지에 1저자로 논문을 게재한 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 1, "first_author": true, "journal_index": "SCIE"}, "degree": null, "career": null},
+    "apply_nos": ["A01", "A02", "A03"],
+    "evidence": {"achievements": ["J01", "J02", "J03", "J04"]},
+    "unknown_apply_nos": ["A05"]
+  },
+  {
+    "id": "scie-paper-2y-min-2",
+    "question": "최근 2년 내 SCIE 등재 학술지에 1저자로 논문을 2편 이상 게재한 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 2, "first_author": true, "journal_index": "SCIE"}, "degree": null, "career": null},
+    "apply_nos": ["A03"],
+    "evidence": {"achievements": ["J03", "J04"]},
+    "unknown_apply_nos": []
+  },
+  {
+    "id": "scie-robotics-paper-3y",
+    "question": "로봇 분야에서 최근 3년 내 SCIE 등재 학술지에 1저자로 논문을 게재한 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": "로봇", "paper": {"years": 3, "min_count": 1, "first_author": true, "journal_index": "SCIE"}, "degree": null, "career": null},
+    "apply_nos": ["A02"],
+    "evidence": {"achievements": ["J02"]},
+    "unknown_apply_nos": []
+  },
+  {
+    "id": "scie-empty-result",
+    "question": "데이터베이스 분야에서 최근 2년 내 SCIE 등재 학술지에 1저자로 논문을 게재한 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": "데이터베이스", "paper": {"years": 2, "min_count": 1, "first_author": true, "journal_index": "SCIE"}, "degree": null, "career": null},
+    "apply_nos": [],
+    "evidence": {},
+    "unknown_apply_nos": []
+  },
+  {
+    "id": "scie-paper-2y-and-cs-phd",
+    "question": "컴퓨터공학 박사이면서 최근 2년 내 SCIE 등재 학술지에 1저자로 논문을 게재한 지원자",
+    "reference_date": "2026-12-31",
+    "criteria": {"field": null, "paper": {"years": 2, "min_count": 1, "first_author": true, "journal_index": "SCIE"}, "degree": {"level": "박사", "major": "컴퓨터공학"}, "career": null},
+    "apply_nos": ["A01", "A03"],
+    "evidence": {"achievements": ["J01", "J03", "J04"], "degrees": ["E01", "E03"]},
+    "unknown_apply_nos": ["A05"]
+  },
+  {
     "id": "paper-2y",
     "question": "최근 2년 내 유명학회에 1저자로 논문을 낸 지원자",
     "reference_date": "2026-12-31",

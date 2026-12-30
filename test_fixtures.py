@@ -56,14 +56,15 @@ def within(text, start, end):
 
 
 def judge_paper(rows, want, ref, labels, top_venues):
-    assert want["first_author"] and want["top_venue"]
+    assert want["first_author"] and (want.get("top_venue") or want.get("journal_index") == "SCIE")
     start = ref.replace(year=ref.year - want["years"])
     papers = defaultdict(list)
     for row in rows:
         ok = all_of(
             one_of(labels.get(("achievement", row["kind_code"])), {"논문"}),
             one_of(labels.get(("author", row["author_code"])), {"1저자", "공동1저자"}),
-            one_of(row["venue"] and row["venue"].lower(), top_venues),
+            one_of(row["kind_code"], {"SCIE"}) if want.get("journal_index") == "SCIE"
+            else one_of(row["venue"] and row["venue"].lower(), top_venues),
             within(row["published_at"], start, ref),
         )
         papers[(row["doi"] or row["id"]).lower()].append((ok, row["id"]))

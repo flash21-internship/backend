@@ -176,7 +176,10 @@ BY_ID = {case["id"]: case for case in EXPECTED}
 @pytest.mark.parametrize(
     "question_id,answer_id",
     [pytest.param(key, key, id=key) for key in BY_ID]
-    + [pytest.param("paper-2y", "paper-2y-min-2", id="edit-paper-count")],
+    + [
+        pytest.param("paper-2y", "paper-2y-min-2", id="edit-paper-count"),
+        pytest.param("scie-paper-2y", "scie-paper-2y-min-2", id="edit-scie-count"),
+    ],
 )
 def test_m1_question_to_result(database, local_source, monkeypatch, question_id, answer_id):
     """M1: 질문 입력 → 조건 수정·확정 → SQL 조회 → 결과와 근거 반환."""
@@ -226,8 +229,9 @@ def test_m1_question_to_result(database, local_source, monkeypatch, question_id,
 
     assert [item["application_id"] for item in items] == expected["apply_nos"]
     rules = {rule["field"]: rule["id"] for rule in draft["required"]["items"]}
+    paper_field = "scie_first_author_count" if answer_id.startswith("scie-") else "top_first_author_count"
     for table, kind, field in (
-        ("achievements", "paper", "top_first_author_count"),
+        ("achievements", "paper", paper_field),
         ("degrees", "degree", "degree"),
         ("careers", "career", "career"),
     ):

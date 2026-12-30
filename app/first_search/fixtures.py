@@ -18,6 +18,10 @@ FIELDS = {
     "데이터베이스": ["A08"],
 }
 REFERENCES = {
+    "J01": ("A01", "가상 학술지 논문 1"),
+    "J02": ("A02", "가상 학술지 논문 2"),
+    "J03": ("A03", "가상 학술지 논문 3"),
+    "J04": ("A03", "가상 학술지 논문 4"),
     "R01": ("A01", "가상 논문 1"),
     "R03": ("A02", "가상 논문 5"),
     "R04": ("A03", "가상 논문 2"),
@@ -43,16 +47,23 @@ def field(value):
     return {"field": "research_field", "operator": "eq", "value": value}
 
 
+def paper_field(paper):
+    if paper["first_author"]:
+        if paper.get("journal_index") == "SCIE":
+            return "scie_first_author_count"
+        if paper.get("top_venue"):
+            return "top_first_author_count"
+    raise ValueError("Unsupported mock paper criteria")
+
+
 def conditions(spec):
     items = []
     if spec["field"]:
         items.append(field(spec["field"]))
     if paper := spec["paper"]:
-        if not (paper["first_author"] and paper["top_venue"]):
-            raise ValueError("Unsupported mock paper criteria")
         items.append(
             dict(
-                field="top_first_author_count",
+                field=paper_field(paper),
                 operator="gte",
                 value=paper["min_count"],
                 years=paper["years"],

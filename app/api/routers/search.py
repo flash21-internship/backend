@@ -41,7 +41,7 @@ class Confirmation(Contract):
 class Result(Matches):
     result_id: UUID
     label: str
-    source: Literal["mock"]
+    source: Literal["mock", "database"]
     criteria_version: int
     candidate_version: int
     base_result_id: UUID | None
@@ -104,7 +104,7 @@ def confirm(cid: UUID, user_id: Owner, key: Key, body: Selection, service: Servi
     status_code=201,
     response_model=Result,
     openapi_extra=CSRF_DOC,
-    summary="확정 조건으로 첫 모의 검색",
+    summary="확정 조건으로 첫 검색",
 )
 def search(cid: UUID, user_id: Owner, key: Key, body: Search, service: Services):
     return service.execute(user_id, cid, key, "search", body)

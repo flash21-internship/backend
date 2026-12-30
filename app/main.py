@@ -9,12 +9,14 @@ from app.api import errors, handlers
 from app.api.routers import auth, conversations, health, search
 from app.auth.postgres import AuthUnavailable
 from app.auth.service import AuthService
+from app.first_search.contracts import Extractor
+from app.first_search.providers import build_first_search
 from app.security.middleware import docs_disabled_from_env, install_artex_guard
 
 logger = logging.getLogger(__name__)
 
 
-def create_app() -> FastAPI:
+def create_app(*, extractor: Extractor | None = None) -> FastAPI:
     disable_docs = docs_disabled_from_env()
     app = FastAPI(
         title="backend",
@@ -27,6 +29,7 @@ def create_app() -> FastAPI:
         },
     )
 
+    app.state.first_search = build_first_search(extractor)
     app.state.auth = AuthService.from_env()
     # Register ARTEX guard before request_id so request_id runs outermost
     # and stamps X-Request-ID on both normal and guard-blocked responses.

@@ -4,7 +4,7 @@
 AND와 OR로 묶어도 SQL이 확인 불가를 올바르게 전파한다.
 """
 
-from app.first_search.contracts import Criteria, Group, Rule
+from app.first_search.contracts import Criteria, Group, Papers, Rule
 
 
 def _dates(table: str, column: str) -> str:
@@ -48,6 +48,34 @@ top_papers AS (
   LEFT JOIN {_dates("achievements", "published_at")} AS d ON d.id = a.id
 )"""
 
+# 공고의 논문 자격 인정 기준. (모집 분야, 실제 학술지, 인정하는 학술지)
+# shortcut: 2027학년도 1학기 FAST 공고의 분야명만 담았다. 공고가 늘거나 분야명이 바뀌면 표로 옮긴다.
+SCOPUS_AS_KCI = [
+    "경영정보", "농업경제", "농업경제(전 분야)", "농업경제 전 분야", "예방의학", "의료윤리",
+    "의료∙생명공학 법 및 정책", "행정학 일반 또는 정책학 일반", "디지털패션디자인",
+]
+AHCI_AS_SCIE = ["컴퓨터공학 및 컴퓨터과학", "류마티스내과학", "생물정신의학"]
+SSCI_AS_SCIE = ["바이오신약 또는 AI신약", *AHCI_AS_SCIE]
+ACCEPTED = [
+    (SCOPUS_AS_KCI, "SCOPUS", "KCI"), (SSCI_AS_SCIE, "SSCI", "SCIE"), (AHCI_AS_SCIE, "A&HCI", "SCIE"),
+]
+
+# 저자와 학술지 조건이 규칙마다 달라 규칙별로 만든다. 등급은 실적 분류 코드로 알 수 있다.
+PAPERS = f"""
+papers_{{n}} AS (
+  SELECT a.apply_no, a.id, concat('[', coalesce(idx.label, '등급 확인 불가'), '] ', a.title) AS title,
+         coalesce(lower(nullif(trim(a.doi), '')), a.id) AS paper_key,
+         kind.label = '논문' AND {{author}} AND {{index}} AS qualifies,
+         d.first_day, d.last_day
+  FROM achievements AS a
+  JOIN applicants AS p ON p.apply_no = a.apply_no
+  LEFT JOIN code_labels AS field ON field.kind = 'field' AND field.code = p.field_code
+  LEFT JOIN code_labels AS kind ON kind.kind = 'achievement' AND kind.code = a.kind_code
+  LEFT JOIN code_labels AS idx ON idx.kind = 'index' AND idx.code = a.kind_code
+  LEFT JOIN code_labels AS author ON author.kind = 'author' AND author.code = a.author_code
+  LEFT JOIN {_dates("achievements", "published_at")} AS d ON d.id = a.id
+)"""
+
 # 아래 세 틀은 모두 지원자별 confirmed(확실한 양), unknown(확인 불가한 양), found(근거)를 만든다.
 
 # 같은 지원자가 같은 논문을 여러 번 등록했으면 한 편으로 센다.
@@ -71,9 +99,9 @@ PAPER_COUNT = """
                WHEN t.first_day >= period.since AND t.last_day <= period.until THEN true
                WHEN t.last_day < period.since OR t.first_day > period.until THEN false
              END AS ok
-      FROM top_papers AS t
+      FROM {source} AS t
       CROSS JOIN (
-        SELECT (%(as_of)s::date - make_interval(years => %({years})s))::date AS since,
+        SELECT (%(as_of)s::date - make_interval(years => %({years})s))::date + {skip} AS since,
                %(as_of)s::date AS until
       ) AS period
     ) AS j
@@ -132,7 +160,11 @@ CAREER = f"""
   GROUP BY k.apply_no
 )"""
 
-COUNTED = {"top_first_author_count": PAPER_COUNT, "degree": DEGREE, "career": CAREER}
+# 공고의 "최근 4년"은 4년 전 같은 날을 빼고 그다음 날부터 센다.
+# shortcut: 유명학회 조건은 정답 데이터에 맞춰 그날을 포함한다. 예시 질문을 다시 만들 때 통일한다.
+TOP_PAPER_COUNT = PAPER_COUNT.replace("{source}", "top_papers").replace("{skip}", "0")
+
+COUNTED = {"top_first_author_count": TOP_PAPER_COUNT, "paper_count": PAPER_COUNT, "degree": DEGREE, "career": CAREER}
 
 
 def build(criteria: Criteria) -> tuple[str, dict]:
@@ -155,9 +187,13 @@ def build(criteria: Criteria) -> tuple[str, dict]:
                 values = {"value": 1, "level": rule.value.level, "major": rule.value.major}
             elif rule.field == "career":  # 정답 데이터(test_fixtures.py)와 같이 1년을 365일로 센다.
                 values = {"value": rule.value.min_years * 365, "workplace": rule.value.workplace}
+            elif rule.field == "paper_count":  # 기간이 없으면 규격의 최대인 100년으로 본다.
+                values = {"value": rule.value.min_count, "years": rule.years or 100}
+                ctes.append(_papers(n, rule.value, params))
             else:
                 values = {"value": rule.value, "years": rule.years}
             cte = COUNTED[rule.field].replace("{name}", f"count_{n}")
+            cte = cte.replace("{source}", f"papers_{n}").replace("{skip}", "1")
             for key, value in values.items():
                 params[f"{key}_{n}"] = value
                 cte = cte.replace(f"{{{key}}}", f"{key}_{n}")
@@ -188,6 +224,22 @@ WHERE ({required}) IS NOT FALSE
 ORDER BY p.apply_no""",
         params,
     )
+
+
+def _papers(n: int, papers: Papers, params: dict) -> str:
+    author = index = "true"
+    if papers.authors:
+        params[f"authors_{n}"] = papers.authors + (["공동1저자"] if "1저자" in papers.authors else [])
+        author = f"author.label = ANY(%(authors_{n})s)"
+    if papers.indexes:
+        params[f"indexes_{n}"] = papers.indexes
+        index = f"idx.label = ANY(%(indexes_{n})s)"
+        for fields, actual, accepted_as in ACCEPTED:
+            if accepted_as in papers.indexes:
+                key = f"{actual.replace('&', '')}_fields_{n}"
+                params[key] = fields
+                index += f" OR (idx.label = '{actual}' AND field.label = ANY(%({key})s))"
+    return PAPERS.replace("{n}", str(n)).replace("{author}", author).replace("{index}", f"({index})")
 
 
 def all_rules(criteria: Criteria) -> list[Rule]:

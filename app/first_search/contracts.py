@@ -40,17 +40,28 @@ class Career(Contract):
     min_years: int = Field(strict=True, ge=1, le=100)
 
 
+class Papers(Contract):
+    """빈 목록은 제한 없음을 뜻한다. 주저자는 1저자와 교신저자를 함께 넣는다."""
+
+    min_count: int = Field(strict=True, ge=1, le=1000)
+    authors: list[Literal["1저자", "교신저자", "공동저자"]] = Field(default_factory=list, max_length=3)
+    indexes: list[Literal["SCIE", "SSCI", "A&HCI", "SCOPUS", "KCI"]] = Field(
+        default_factory=list, max_length=5
+    )
+
+
 class Rule(Contract):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     field: Literal[
         "research_field",
         "top_first_author_count",
         "sci_paper_count",
+        "paper_count",
         "degree",
         "career",
     ]
     operator: Literal["eq", "gte"]
-    value: Label | Degree | Career | Annotated[int, Field(strict=True, ge=0, le=100000)]
+    value: Label | Degree | Career | Papers | Annotated[int, Field(strict=True, ge=0, le=100000)]
     years: int | None = Field(default=None, strict=True, ge=1, le=100)
 
     @model_validator(mode="after")
@@ -62,6 +73,8 @@ class Rule(Contract):
                 and isinstance(self.value, types[self.field])
                 and self.years is None
             )
+        elif self.field == "paper_count":
+            valid = self.operator == "gte" and isinstance(self.value, Papers)
         else:
             valid = (
                 self.operator == "gte"

@@ -70,6 +70,13 @@ def test_irrelevant_unknown_is_not_reported(db):
     assert unknown(matches) == {("p", "A05"), ("p", "A10")}
 
 
+def test_paper_count_passes_the_guard_and_returns_evidence(db):
+    db.execute("INSERT INTO code_labels VALUES ('index', 'K1', 'SCIE')")
+    value = {"min_count": 2, "authors": ["1저자", "교신저자"], "indexes": ["SCIE", "KCI"]}
+    matches = search(db, criteria({"id": "n", "field": "paper_count", "operator": "gte", "value": value, "years": 4}))
+    assert {r.application_id: [e.id for e in r.evidence] for r in matches.items}["A03"] == ["R04", "R05"]
+
+
 def test_zero_threshold_still_has_evidence(db):
     matches = search(db, criteria({**PAPER, "value": 0}))
     assert len(matches.items) == 10 and all(row.evidence for row in matches.items)

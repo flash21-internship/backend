@@ -140,3 +140,85 @@ def test_career_periods(db, periods, verdict):
         )
     rows = run(db, criteria(field("f", "인공지능"), preferred=[career("c")]))
     assert next(r["rule_1"] for r in rows if r["apply_no"] == "A01") is verdict
+
+
+LEAD = ["1저자", "교신저자"]
+
+
+def papers(count=1, years=None, authors=(), indexes=()):
+    value = {"min_count": count, "authors": list(authors), "indexes": list(indexes)}
+    return {"id": "n", "field": "paper_count", "operator": "gte", "value": value, "years": years}
+
+
+@pytest.fixture
+def journal(db):
+    """A01에게 논문 한 편만 남기고, 모집 분야와 그 논문의 등급, 저자, 게재일을 바꿔 가며 판정한다."""
+    db.execute("DELETE FROM achievements WHERE apply_no = 'A01' AND id <> 'R01'")
+    db.execute("INSERT INTO code_labels VALUES ('author', 'W4', '교신저자')")
+    for label in ("SCIE", "SSCI", "A&HCI", "SCOPUS", "KCI", "기타"):
+        db.execute("INSERT INTO code_labels VALUES ('achievement', %s, '논문'), ('index', %s, %s)", [label] * 3)
+
+    def judge(rule, field="인공지능", index="SCIE", author="W1", date="2025-12-05"):
+        db.execute("UPDATE code_labels SET label = %s WHERE kind = 'field' AND code = 'F1'", [field])
+        db.execute(
+            "UPDATE achievements SET kind_code = %s, author_code = %s, published_at = %s WHERE id = 'R01'",
+            [index, author, date],
+        )
+        wanted = criteria(degree("d"), preferred=[rule])
+        return next(r["rule_1"] for r in run(db, wanted) if r["apply_no"] == "A01")
+
+    return judge
+
+
+@pytest.mark.parametrize(
+    "field,actual,asked,verdict",
+    [
+        ("인공지능", "SCIE", "SCIE", True),
+        ("인공지능", "SSCI", "SCIE", False),
+        ("인공지능", "SCOPUS", "KCI", False),
+        ("경영정보", "SCOPUS", "KCI", True),
+        ("경영정보", "SSCI", "SCIE", False),
+        ("바이오신약 또는 AI신약", "SSCI", "SCIE", True),
+        ("바이오신약 또는 AI신약", "A&HCI", "SCIE", False),
+        ("컴퓨터공학 및 컴퓨터과학", "SSCI", "SCIE", True),
+        ("컴퓨터공학 및 컴퓨터과학", "A&HCI", "SCIE", True),
+        ("컴퓨터공학 및 컴퓨터과학", "SCOPUS", "SCIE", False),
+        ("컴퓨터공학 및 컴퓨터과학", "SCIE", "SSCI", False),  # 반대로는 인정하지 않는다.
+        ("인공지능", "K1", "SCIE", None),  # 등급을 알 수 없는 논문
+        ("인공지능", "K2", "SCIE", False),  # 특허
+    ],
+)
+def test_journal_indexes_accepted_by_field(journal, field, actual, asked, verdict):
+    assert journal(papers(indexes=[asked]), field=field, index=actual) is verdict
+
+
+def test_unknown_field_matters_only_for_the_exceptions(db, journal):
+    db.execute("UPDATE applicants SET field_code = NULL WHERE apply_no = 'A01'")
+    assert journal(papers(indexes=["SCIE"]), index="SCIE") is True
+    assert journal(papers(indexes=["SCIE"]), index="SSCI") is None
+    assert journal(papers(indexes=["SCIE"]), index="KCI") is False
+
+
+@pytest.mark.parametrize("author,verdict", [("W1", True), ("W2", True), ("W4", True), ("W3", False), (None, None)])
+def test_lead_author_is_first_or_corresponding(journal, author, verdict):
+    assert journal(papers(authors=LEAD), author=author) is verdict
+
+
+@pytest.mark.parametrize(
+    "date,years,verdict",
+    [
+        ("2023-01-01", 4, True), ("2022-12-31", 4, False), ("2022-12", 4, False), ("2022", 4, False),
+        ("2023", 4, True), ("2027-01-01", 4, False), (None, 4, None),
+        ("1990-01-01", None, True), ("2027-01-01", None, False),
+    ],
+)
+def test_notice_period_starts_the_day_after(journal, date, years, verdict):
+    assert journal(papers(years=years), date=date) is verdict
+
+
+def test_paper_rules_do_not_share_conditions(db, journal):
+    journal(papers(), index="SSCI")
+    both = criteria({**papers(indexes=["SCIE"]), "id": "a"}, {**papers(indexes=["SSCI"]), "id": "b"}, op="or")
+    row = next(r for r in run(db, both) if r["apply_no"] == "A01")
+    assert (row["rule_0"], row["rule_1"]) == (False, True)
+    assert row["found_1"] == [{"id": "R01", "title": "[SSCI] 가상 논문 1"}]

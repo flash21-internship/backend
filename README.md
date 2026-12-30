@@ -58,7 +58,7 @@ python -c "from dotenv import load_dotenv; load_dotenv(); from app import source
 채용 조건을 대화로 입력하거나 문서로 업로드하면, 조건에 맞는 교수를 찾아 근거와 함께 보여주는 채팅 서비스입니다.
 AI는 조건 검색만 돕고, 채용과 탈락은 사람이 결정합니다.
 
-> 현재는 서비스 연결 상태만 확인하는 기본 골격입니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
+> 현재 상태 확인, 세션 인증, [대화와 메시지 저장](docs/CONVERSATIONS.md), [조건 확인과 첫 모의 검색](docs/FIRST_SEARCH.md)을 지원합니다. 전체 실행 방법은 `devOps` 레포의 README를 참고하세요.
 
 ## 전체 구조
 
@@ -114,3 +114,80 @@ Elasticsearch는 사용하지 않습니다. vLLM과 파인튜닝은 필요할 �
 5. 평가하고 시연을 준비합니다.
 
 API나 조건 JSON 형식을 바꾸는 PR은 관련 담당자가 모두 확인합니다.
+
+## B-02 PostgreSQL 인증
+
+[마일스톤별 협의 안건](docs/MILESTONES.md)에서 B·C의 DB 운영 범위와 통합 기준을 확인합니다.
+
+기본값은 `AUTH_BACKEND=postgres`입니다. 기존 libpq 환경 변수 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`를 사용합니다. 개발용 DB를 지정하고 가상 계정만 생성하세요. 계정은 자동 발급되지 않습니다.
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m app.auth_admin migrate
+python -m app.auth_admin create-user demo "테스트 사용자"
+export AUTH_ORIGIN=http://localhost:8000
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+- 마이그레이션은 관리자가 별도로 실행합니다. [001_auth.sql](app/migrations/001_auth.sql), [002_conversations.sql](app/migrations/002_conversations.sql), [003_first_search.sql](app/migrations/003_first_search.sql)은 PostgreSQL 14 이상에서 `app` 스키마에만 적용하며 다시 실행해도 계정을 덮어쓰지 않습니다. 기존 동명 객체가 있는 DB는 구조를 먼저 확인하세요.
+- 계정 생성 명령은 비밀번호를 두 번 입력받고 Argon2id 해시만 저장합니다. 동일 사용자명으로 다시 생성할 수 없습니다. 비밀번호 변경 또는 계정 비활성화 시 DB 트리거가 기존 세션을 폐기합니다.
+- API는 시작 시 DDL을 실행하지 않습니다. 인증 DB가 준비되지 않았거나 연결할 수 없으면 인증 요청에 503을 반환하며 메모리로 자동 전환하지 않습니다.
+- `AUTH_TEST_POSTGRES=1 python -m pytest`는 테스트별 임시 DB를 생성한 뒤 삭제합니다. 전용 테스트 클러스터에서만 CREATEDB 권한으로 실행합니다. 일반 `python -m pytest`는 DB 통합 테스트를 건너뜁니다.
+
+### DB 없이 개발하기
+
+명시적으로 메모리 모드를 선택한 경우에만 `AUTH_USERS_JSON`을 사용합니다. 이 모드에서는 서버 재시작 시 세션과 로그인 제한이 초기화됩니다.
+
+```bash
+export AUTH_BACKEND=memory
+export AUTH_ORIGIN=http://localhost:8000
+export AUTH_USERS_JSON="$(python -c '
+import getpass, json
+from argon2 import PasswordHasher
+password = getpass.getpass("개발용 비밀번호: ")
+if not password:
+    raise SystemExit("비밀번호가 필요합니다.")
+print(json.dumps([dict(user_id="u1", username="demo", display_name="Demo",
+                       password_hash=PasswordHasher().hash(password))]))
+')"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+1. [Swagger UI](http://localhost:8000/api/docs)에서 `POST /api/auth/login`에 username 값 `demo`와 설정한 password를 보냅니다.
+2. 같은 브라우저에서 `GET /api/auth/me`로 사용자와 `csrf_token`을 확인합니다.
+3. `POST /api/auth/logout`의 `X-CSRF-Token`에 해당 값을 입력합니다. 성공하면 204, 이후 사용자 조회는 401입니다.
+
+통합 환경의 기본 `AUTH_ORIGIN`은 `http://localhost:3000`입니다. 실제 브라우저 출처와 포트까지 일치시킵니다.
+로그인에는 Origin이 필요하고, 로그인 후 변경 요청에는 Origin과 CSRF 헤더가 모두 필요합니다.
+HTTPS 출처에서는 Secure 쿠키를 사용합니다.
+
+### 후속 API 연결
+
+보호할 라우터에서 `CurrentSession`으로 사용자를 확인합니다. 조회 시 세션의 user_id로 범위를 제한하고,
+`require_owner`에 저장된 소유자 ID와 실제 상위 대화 ID, 경로의 대화 ID를 전달합니다.
+목록에도 동일한 사용자 필터를 적용합니다. 대화·문서·결과 조회는 해당 API를 구현할 때 연결합니다.
+
+### 개발 환경의 인증 제한
+
+- 세션은 마지막 인증 요청 후 30분 또는 최초 로그인 후 8시간 중 먼저 도달한 시점에 만료됩니다. 계정당 최대 5개를 유지하며 초과 시 가장 오래된 세션을 폐기합니다.
+- 최근 60초의 실패 및 처리 중인 로그인 요청을 사용자명당 5건, 요청 출발지당 30건, 저장소 전체 120건으로 제한합니다. 성공한 요청은 집계에서 뺍니다. 비밀번호 검증은 프로세스별로 동시에 최대 2건을 처리합니다.
+- 제한에 도달하면 HTTP 429와 `LOGIN_LIMITED`를 반환합니다. 클라이언트는 `Retry-After`에 표시된 초만큼 기다린 후 다시 시도합니다.
+- 출발지는 ASGI의 `request.client.host`입니다. 프록시가 있으면 신뢰할 프록시와 실제 클라이언트 주소 전달 설정을 배포 전에 확인합니다. 모든 요청이 한 주소로 전달되면 여러 사용자가 출발지 제한을 공유합니다.
+
+PostgreSQL 모드에서는 세션과 로그인 제한이 여러 서버 인스턴스 간에 공유됩니다. 만료된 세션은 조회에서 즉시 제외하고 다음 로그인 성공 시 정리합니다. 실데이터 사용 전 실제 대화·문서·결과의 소유권 검증을 완료해야 합니다.
+
+## B-02~B-04 코드 위치
+
+| 작업 | 소스 | 테스트 |
+|---|---|---|
+| 앱 생성과 관리자 명령 | `app/main.py`, `app/auth_admin.py` | `tests/api/` |
+| HTTP 라우터, 요청 의존성, 오류 변환 | `app/api/routers/`, `app/api/dependencies/`, `app/api/handlers.py` | `tests/api/` 및 기능별 API 테스트 |
+| B-02 인증과 세션 | `app/auth/` | `tests/auth/` |
+| B-03 대화와 메시지 | `app/conversations/` | `tests/conversations/` |
+| B-04 조건과 첫 검색 | `app/first_search/` | `tests/first_search/` |
+| PostgreSQL 연결과 마이그레이션 실행 | `app/db/`, `app/migrations/*.sql` | `tests/conftest.py`, `tests/integration/` |
+
+라우터 간에는 직접 가져오기를 피하고 공통 요청 검사는 `app/api/dependencies/`에 둡니다.
+검색 조건과 응답 계약은 `first_search/contracts.py`, 상태 변경은 `service.py`,
+저장 쿼리는 `repository.py`, 가상 데이터는 `mocks.py`에서 관리합니다.
+새 SQL은 `app/db/migrations.py`에 적용 순서대로 등록합니다.

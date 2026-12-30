@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -24,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote
 
 LOOPBACK_IPS = frozenset({"127.0.0.1", "::1"})
 
@@ -125,7 +126,7 @@ def is_loopback(ip: str) -> bool:
 
 
 def has_traversal_probe(raw_path: str) -> bool:
-    """Detect raw, single-encoded, and double-encoded path traversal tokens."""
+    """Detect raw, single-encoded, and double-encoded path traversal tokens in a URL path."""
     low = (raw_path or "").lower()
     return any(
         tok in low
@@ -142,6 +143,47 @@ def has_traversal_probe(raw_path: str) -> bool:
             "\x00",
         )
     )
+
+
+def has_query_traversal_probe(raw_query: str) -> bool:
+    """Detect unambiguous path-traversal payloads in query strings without flagging benign values like AI%2FML or a..b."""
+    if not raw_query:
+        return False
+    low = raw_query.lower()
+    return any(
+        tok in low
+        for tok in (
+            "../",
+            "..\\",
+            "..%2f",
+            "..%5c",
+            "..%252f",
+            "..%255c",
+            "%2e%2e%2f",
+            "%2e%2e%5c",
+            "%2e%2e/",
+            "%2e%2e\\",
+            "%252e%252e",
+            "%00",
+            "\x00",
+        )
+    )
+
+
+def _normalize_decoy_candidates(raw_path: str) -> list[str]:
+    """Return raw, single-unquoted, and double-unquoted normalized path candidates."""
+    base = (raw_path or "").split("?", 1)[0]
+    candidates: list[str] = []
+    cur = base
+    for _ in range(3):
+        collapsed = re.sub(r"/+", "/", cur)
+        if collapsed not in candidates:
+            candidates.append(collapsed)
+        decoded = unquote(cur)
+        if decoded == cur:
+            break
+        cur = decoded
+    return candidates
 
 
 def clamp_int(val: str | int | None, default: int, lo: int, hi: int) -> int:
@@ -478,12 +520,15 @@ class ArtexGuard:
         exempt_loopback: bool = True,
         allowed_hosts: frozenset[str] | set[str] | None = None,
         ban_retry_after_sec: int = 3600,
-        max_distinct_uas_per_ip: int = 4,
+        ban_ttl_sec: float | None = None,
+        max_distinct_uas_per_ip: int = 0,
         ua_window_sec: float = 300.0,
+        ua_rotation_ban: bool = False,
         block_hpp: bool = False,
         block_suspicious_ua: bool = True,
         db_path: str | Path | None = None,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self._decoy_paths = decoy_paths
         self._decoy_prefixes = decoy_prefixes
@@ -500,15 +545,23 @@ class ArtexGuard:
             frozenset(h.lower() for h in allowed_hosts) if allowed_hosts else None
         )
         self._ban_retry_after_sec = max(1, int(ban_retry_after_sec))
-        self._max_distinct_uas_per_ip = max(1, int(max_distinct_uas_per_ip))
+        self._ban_ttl_sec = (
+            float(self._ban_retry_after_sec)
+            if ban_ttl_sec is None
+            else max(1.0, float(ban_ttl_sec))
+        )
+        self._max_distinct_uas_per_ip = max(0, int(max_distinct_uas_per_ip))
         self._ua_window_sec = ua_window_sec
+        self._ua_rotation_ban = bool(ua_rotation_ban)
         self._block_hpp = block_hpp
         self._block_suspicious_ua = block_suspicious_ua
         self._db_path = str(db_path) if db_path else None
         self._clock = clock
+        self._wall_clock = wall_clock
 
         self._lock = threading.Lock()
-        self._blocked_ips: dict[str, dict[str, str]] = {}
+        self._blocked_ips: dict[str, dict[str, str | float]] = {}
+        self._blocked_expiries: dict[str, float] = {}
         self._audit_logs: list[dict[str, str]] = []
         self._probe_hits: dict[str, list[float]] = defaultdict(list)
         self._api_hits: dict[str, list[float]] = defaultdict(list)
@@ -542,15 +595,46 @@ class ArtexGuard:
             return
         if not isinstance(saved, dict):
             return
+        now_wall = self._wall_clock()
+        now_mono = self._clock()
         with self._lock:
             for item in saved.get("blocked_ips", [])[: self._max_blocked_ips]:
                 if isinstance(item, dict) and item.get("ip"):
                     norm = normalize_ip(str(item["ip"]))
+                    raw_exp = item.get("expires_epoch")
+                    if raw_exp is not None:
+                        try:
+                            exp_epoch = float(raw_exp)
+                        except (TypeError, ValueError):
+                            exp_epoch = now_wall + self._ban_ttl_sec
+                    else:
+                        # Legacy rows without expires_epoch: expire based on `at` + TTL
+                        at_str = str(item.get("at") or "")
+                        try:
+                            at_epoch = (
+                                datetime.strptime(at_str, "%Y-%m-%dT%H:%M:%SZ")
+                                .replace(tzinfo=UTC)
+                                .timestamp()
+                            )
+                            exp_epoch = at_epoch + self._ban_ttl_sec
+                        except ValueError:
+                            exp_epoch = now_wall + self._ban_ttl_sec
+                    remaining = exp_epoch - now_wall
+                    if remaining <= 0:
+                        continue
                     self._blocked_ips[norm] = {
                         "ip": norm,
                         "reason": str(item.get("reason") or "")[:120],
                         "at": str(item.get("at") or ""),
+                        "expires_at": str(
+                            item.get("expires_at")
+                            or datetime.fromtimestamp(exp_epoch, UTC).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            )
+                        ),
+                        "expires_epoch": exp_epoch,
                     }
+                    self._blocked_expiries[norm] = now_mono + remaining
             for item in saved.get("audit_logs", [])[: self._max_audit_logs]:
                 if isinstance(item, dict):
                     self._audit_logs.append(
@@ -562,10 +646,19 @@ class ArtexGuard:
                         }
                     )
 
+    def _prune_expired_blocks_locked(self, now_mono: float) -> bool:
+        expired = [ip for ip, exp in self._blocked_expiries.items() if exp <= now_mono]
+        for ip in expired:
+            self._blocked_expiries.pop(ip, None)
+            self._blocked_ips.pop(ip, None)
+        return bool(expired)
+
     def _persist_sqlite(self) -> None:
         if not self._db_path:
             return
+        now_mono = self._clock()
         with self._lock:
+            self._prune_expired_blocks_locked(now_mono)
             payload = {
                 "blocked_ips": list(self._blocked_ips.values()),
                 "audit_logs": list(self._audit_logs),
@@ -610,18 +703,34 @@ class ArtexGuard:
             hit_map.pop(next(iter(hit_map)), None)
 
     def is_decoy_path(self, raw_path: str) -> bool:
-        clean = (raw_path or "").split("?", 1)[0]
-        low = clean.lower().rstrip("/") or "/"
-        if low in self._decoy_paths:
-            return True
-        return clean.lower().startswith(self._decoy_prefixes)
+        for candidate in _normalize_decoy_candidates(raw_path):
+            low = candidate.lower().rstrip("/") or "/"
+            if low in self._decoy_paths:
+                return True
+            if candidate.lower().startswith(self._decoy_prefixes):
+                return True
+        return False
 
     def is_blocked(self, client_ip: str) -> bool:
         norm = normalize_ip(client_ip)
         if self._is_exempt(norm):
             return False
+        now_mono = self._clock()
         with self._lock:
-            return norm in self._blocked_ips
+            pruned = self._prune_expired_blocks_locked(now_mono)
+            blocked = norm in self._blocked_ips
+        if pruned:
+            self._persist_sqlite()
+        return blocked
+
+    def _remaining_retry_after(self, client_ip: str) -> int:
+        norm = normalize_ip(client_ip)
+        now_mono = self._clock()
+        with self._lock:
+            exp = self._blocked_expiries.get(norm)
+        if exp is None:
+            return self._ban_retry_after_sec
+        return max(1, math.ceil(exp - now_mono))
 
     def block_ip(
         self,
@@ -636,17 +745,29 @@ class ArtexGuard:
             return False
         if actor_ip and normalize_ip(actor_ip) == norm:
             return False
+        now_mono = self._clock()
+        now_wall = self._wall_clock()
+        exp_epoch = now_wall + self._ban_ttl_sec
         newly_blocked = False
         with self._lock:
+            self._prune_expired_blocks_locked(now_mono)
             if norm not in self._blocked_ips:
                 if len(self._blocked_ips) >= self._max_blocked_ips:
                     oldest = next(iter(self._blocked_ips))
                     self._blocked_ips.pop(oldest, None)
+                    self._blocked_expiries.pop(oldest, None)
                 self._blocked_ips[norm] = {
                     "ip": norm,
                     "reason": reason[:120],
-                    "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "at": datetime.fromtimestamp(now_wall, UTC).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ"
+                    ),
+                    "expires_at": datetime.fromtimestamp(exp_epoch, UTC).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ"
+                    ),
+                    "expires_epoch": exp_epoch,
                 }
+                self._blocked_expiries[norm] = now_mono + self._ban_ttl_sec
                 newly_blocked = True
         if newly_blocked:
             self._record_audit(actor, "block_ip", f"{norm} — {reason}")
@@ -655,15 +776,21 @@ class ArtexGuard:
     def unblock_ip(self, client_ip: str, *, actor: str = "admin") -> bool:
         norm = normalize_ip(client_ip)
         with self._lock:
+            self._blocked_expiries.pop(norm, None)
             removed = self._blocked_ips.pop(norm, None) is not None
         if removed:
             self._record_audit(actor, "unblock_ip", norm)
         return removed
 
-    def blocked_snapshot(self) -> list[dict[str, str]]:
-        """Return a lock-free snapshot safe to serialize over a slow socket."""
+    def blocked_snapshot(self) -> list[dict[str, str | float]]:
+        """Return a lock-free snapshot of active (non-expired) blocked IPs."""
+        now_mono = self._clock()
         with self._lock:
-            return list(self._blocked_ips.values())
+            pruned = self._prune_expired_blocks_locked(now_mono)
+            snapshot = list(self._blocked_ips.values())
+        if pruned:
+            self._persist_sqlite()
+        return snapshot
 
     def record_probe_hit(self, client_ip: str, raw_path: str) -> bool:
         """Record a 404/traversal probe; return True if IP crossed the burst threshold."""
@@ -730,6 +857,8 @@ class ArtexGuard:
 
     def _record_user_agent(self, client_ip: str, user_agent: str) -> bool:
         """Track distinct UAs per IP in a bounded map; True if rotation threshold exceeded."""
+        if self._max_distinct_uas_per_ip <= 0:
+            return False
         norm = normalize_ip(client_ip)
         ua = (user_agent or "").strip()[:200]
         if self._is_exempt(norm) or not ua:
@@ -756,10 +885,11 @@ class ArtexGuard:
             if exceeded:
                 self._ua_hits.pop(norm, None)
         if exceeded:
-            self.block_ip(
-                norm,
-                f"UA rotation burst ({self._max_distinct_uas_per_ip}+ distinct UAs)",
-            )
+            if self._ua_rotation_ban:
+                self.block_ip(
+                    norm,
+                    f"UA rotation burst ({self._max_distinct_uas_per_ip}+ distinct UAs)",
+                )
             return True
         return False
 
@@ -777,7 +907,7 @@ class ArtexGuard:
         content_type: str | None = None,
     ) -> GuardDecision:
         """Run all pre-routing gates in strict order."""
-        path_only = (raw_path or "").split("?", 1)[0]
+        path_only, _, query_only = (raw_path or "").partition("?")
         lower_headers = {k.strip().lower(): str(v) for k, v in (headers or {}).items()}
         eff_ua = (
             user_agent if user_agent is not None else lower_headers.get("user-agent")
@@ -803,7 +933,7 @@ class ArtexGuard:
             self.record_probe_hit(client_ip, path_only)
             return GuardDecision(False, 415, ct_reason, "Unsupported media type")
 
-        if has_traversal_probe(raw_path):
+        if has_traversal_probe(path_only) or has_query_traversal_probe(query_only):
             self.record_probe_hit(client_ip, path_only)
             return GuardDecision(False, 400, "bad_request", "Bad request")
 
@@ -838,7 +968,7 @@ class ArtexGuard:
                 403,
                 "ip_blocked",
                 "Forbidden",
-                headers=self._retry_after_headers(),
+                headers=(("Retry-After", str(self._remaining_retry_after(client_ip))),),
             )
 
         if self._block_suspicious_ua and is_artex_user_agent(eff_ua):

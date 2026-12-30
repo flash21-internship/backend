@@ -121,8 +121,7 @@ class FirstSearch:
             ).model_dump(mode="json")
             store.save_draft(conn, cid, draft)
             return draft
-        required = {rule.id for rule in criteria.required.rules()}
-        if any(item.criterion_id in required for item in missing):
+        if not criteria.required.can_match({item.criterion_id for item in missing}):
             raise Unverifiable
         version = (state["criteria_version"] or 0) + 1
         confirmed = Confirmed(

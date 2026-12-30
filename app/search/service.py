@@ -21,22 +21,25 @@ class DatabaseSearch:
     def search(self, criteria: Criteria) -> Matches:
         rules = builder.all_rules(criteria)
         preferred = {rule.id for rule in criteria.preferred}
-        missing = self.unavailable(criteria)
-        undecidable = {issue.criterion_id for issue in missing}
+        unavailable = {issue.criterion_id: issue for issue in self.unavailable(criteria)}
+        missing = [issue for key, issue in unavailable.items() if key in preferred]
 
         items = []
-        for row in runner.fetch(*builder.build(criteria), self.connect):
+        for row in runner.candidates(*builder.build(criteria), self.connect):
             apply_no = row["apply_no"]
             met = [(n, rule) for n, rule in enumerate(rules) if row[f"rule_{n}"]]
             missing += [
                 Unknown(
                     criterion_id=rule.id,
                     application_id=apply_no,
-                    reason="판정에 필요한 값이 없거나 해석할 수 없음",
+                    reason=(
+                        unavailable[rule.id].reason if rule.id in unavailable
+                        else "판정에 필요한 값이 없거나 해석할 수 없음"
+                    ),
                 )
                 for n, rule in enumerate(rules)
                 if row[f"rule_{n}"] is None
-                and rule.id not in undecidable
+                and not (rule.id in preferred and rule.id in unavailable)
                 # 충족이 확정된 지원서는 결과에 영향이 없는 필수 조건을 다시 알리지 않는다.
                 and (rule.id in preferred) == bool(row["verdict"])
             ]

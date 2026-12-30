@@ -48,6 +48,16 @@ class Result(Matches):
     total: int
     next_cursor: str | None
 
+    unverifiable_total: int = 0
+
+    @model_validator(mode="after")
+    def count_unverifiable(self):
+        # Recompute on replay too, including snapshots without a stored count.
+        self.unverifiable_total = len(
+            {u.application_id for u in self.unverifiable if u.application_id}
+        )
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def read_legacy_mock(cls, data):

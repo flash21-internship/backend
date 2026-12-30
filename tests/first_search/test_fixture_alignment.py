@@ -20,7 +20,14 @@ def test_c_fixtures(case):
         rule.id = "edited-" + rule.id
     matches = MockSearch().search(criteria)
     assert [r.application_id for r in matches.items] == case["apply_nos"]
-    assert [u.application_id for u in matches.unverifiable] == case["unknown_apply_nos"]
+    assert (
+        sorted({u.application_id for u in matches.unverifiable})
+        == case["unknown_apply_nos"]
+    )
+    if case["id"] == "paper-2y-and-cs-phd":
+        assert [(u.application_id, u.criterion_id) for u in matches.unverifiable] == [
+            (ref, rule) for ref in ("A05", "A10") for rule in ("edited-k1", "edited-k2")
+        ]
     fields = {r.id: r.field for r in criteria.required.rules()}
     assert all(u.criterion_id in fields for u in matches.unverifiable)
     evidence = [e for row in matches.items for e in row.evidence]

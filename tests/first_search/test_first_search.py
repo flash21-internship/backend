@@ -387,3 +387,29 @@ def test_fixture_round_trip(chat, question, expected):
     assert {
         r["application_id"]: [e["id"] for e in r["evidence"]] for r in saved["items"]
     } == expected
+
+
+def test_confirm_or_with_unknown_branch(chat):
+    c, path, _ = chat
+    sel = propose(c, path, {"content": "로봇 분야 또는 SCI 논문이 있는 지원자"})
+    assert send(c, path + "/criteria/confirm", sel).status_code == 200
+    result = send(c, path + "/search", SEARCH).json()
+    assert result["total"] == 3
+    assert result["unverifiable_total"] == 7
+    assert {u["criterion_id"] for u in result["unverifiable"]} == {"k2"}
+
+
+def test_nested_group_requires_a_complete_path():
+    a = {"field": "research_field", "operator": "eq", "value": "로봇"}
+    b = {"field": "sci_paper_count", "operator": "gte", "value": 1}
+    required = {
+        "op": "and",
+        "items": [
+            {"op": "or", "items": [dict(a, id="a"), dict(b, id="b")]},
+            dict(a, id="c"),
+        ],
+    }
+    group = Criteria(as_of="2026-12-31", required=required).required
+    assert group.can_match({"b"})
+    assert not group.can_match({"a", "b"})
+    assert not group.can_match({"b", "c"})

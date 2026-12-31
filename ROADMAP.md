@@ -2,7 +2,38 @@
 
 [API 명세서](docs/API.md) · [대화와 메시지](docs/CONVERSATIONS.md) · [첫 검색 시연](docs/FIRST_SEARCH.md) · [담당자별 협의 안건](docs/MILESTONES.md)
 
-**M1 첫 검색은 이전 시연 버전에서 검증했다. 현재는 DB 검색 회귀 테스트와 새 UI 검증이 남았다.** 문서 기준은 [dev e7499f4](https://github.com/flash21-internship/backend/tree/e7499f4)다. [#25 테스트](https://github.com/flash21-internship/backend/actions/runs/52702263462)에서 31건이 실패했다. 아래 체크는 구현 범위를 나타내며 릴리스 여부는 3절에서 관리한다.
+## 개발 순서와 담당
+
+B와 C는 각 단계에서 병렬로 개발하고 M1·M2·M3에서 함께 검증한다. 체크박스는 구현 상태를 나타낸다. [검증 기록](#3-m1-검증-기록과-남은-작업)과 [단계별 완료 기준](#5-공동-마일스톤-완료-기준)은 아래에서 확인할 수 있다.
+
+```mermaid
+flowchart TD
+    START["검색 조건과 기대 결과 합의"]
+    subgraph B["B · 대화와 상태 관리"]
+        B1["B-01~02 · API와 접근 제어"]
+        B2["B-03~04 · 대화와 조건 확정"]
+        B1 --> B2
+    end
+    subgraph C["C · 데이터와 검색"]
+        C1["C-01~02 · 가상 데이터와 DB 접근"]
+        C2["C-03~05 · SQL 조립·검증·실행"]
+        C1 --> C2
+    end
+    START --> B1
+    START --> C1
+    B2 --> M1["M1 · 첫 검색과 근거 확인"]
+    C2 --> M1
+    M1 --> B3["B-05~06 · 기본 후보군과 결과 이력"]
+    M1 --> C3["C-06 · 검색 범위 제한"]
+    B3 --> M2["M2 · 후속 검색과 기본 후보군 복귀"]
+    C3 --> M2
+    M2 --> B4["B-07~09 · 문서 연동과 대화 복원, API 테스트"]
+    M2 --> C4["C-07~09 · 벡터 검색과 근거 조회, 검색 평가"]
+    B4 --> M3["M3 · 통합 시연"]
+    C4 --> M3
+    classDef milestone fill:#dbeafe,stroke:#2563eb,color:#172554,stroke-width:2px
+    class M1,M2,M3 milestone
+```
 
 | 단계 | 현재 범위 | 다음 확인 사항 |
 |---|---|---|
@@ -43,6 +74,18 @@
 - 지원서 한 건이 결과 한 행이다. `application_id`는 문자열로 유지한다. 확인 불가 사유는 조건별로 돌려주고 지원서 수는 중복 없이 센다.
 - DB 검색 기본값은 `SEARCH_TIMEOUT_MS=5000`, `SEARCH_MAX_ROWS=5000`이다. 첫 검색의 건수 제한은 필수 조건 충족 지원서에 적용한다. 확인 불가 목록의 별도 상한은 미정이다.
 
+### 원천 DB 연동 순서
+
+```mermaid
+flowchart TD
+    S[("원천 DB 접근 준비")] --> M["C · 필드·키 매핑과 결측 처리 기준 확인"]
+    A["B · 가상 데이터로 접근 권한 검증"] --> G{"매핑과 권한 검증을 모두 마쳤는가?"}
+    M --> G
+    G -->|아니요| F["가상 데이터로 개발 계속"]
+    G -->|예| Q["C · 읽기 전용 계정으로 원천 DB 조회"]
+    Q --> V["B·C · API와 기준 SQL의 지원서 ID 및 근거 대조"]
+```
+
 ## 3. M1 검증 기록과 남은 작업
 
 [백엔드 #20 시연 결과](https://github.com/flash21-internship/backend/pull/20) · [프론트엔드 #10 화면 검증](https://github.com/flash21-internship/frontend/pull/10)
@@ -55,9 +98,9 @@
 
 위 건수는 해당 테스트 데이터 기준이다. 로그인·대화·결과 저장은 임시 PostgreSQL에서 검증했다. 가상 시드의 기대값과 회사 DB 결과는 구분한다. 접속 정보, 매핑 원문과 개인정보는 저장소에 올리지 않는다.
 
-### M1 릴리스 전
+### M1 후속 검증
 
-- [ ] **C** — #25에서 확인된 검색 오류를 해결하고 DB 통합 테스트를 다시 통과한다. 확인 불가 사유 생성과 SCIE 편수 변경 결과를 함께 검증한다.
+- [x] **C** — [#25에서 실패한 검색 테스트](https://github.com/flash21-internship/backend/actions/runs/52702263462)는 [#27](https://github.com/flash21-internship/backend/pull/27) 반영 후 가상 데이터로 재검증했다. 확인 불가 사유와 SCIE 편수 변경을 포함한 DB 통합 테스트가 통과했다.
 
 - [ ] **A·B** — 새 UI에서 로그인부터 로그아웃까지 재검증한다. 질문 7개, 조건 수정, 확인 불가, 근거, 페이지 이동, 복원과 오류 재시도를 포함한다.
 - [ ] **B·C** — 나머지 시연 질문 5개의 기대 지원서와 근거를 대조하고 데이터 버전, SQL 실행 시간과 API 응답 시간을 구분해 기록한다.

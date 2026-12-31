@@ -12,13 +12,13 @@ def save_draft(conn, cid, draft):
     )
 
 
-def insert_assistant(conn, cid, key, as_of, draft):
+def insert_assistant(conn, cid, key, as_of, content, draft):
     row = conn.execute(
         """
         INSERT INTO app.messages(conversation_id,role,content,request_key,as_of,draft)
-        VALUES (%s,'assistant','검색 조건을 확인해 주세요.',%s,%s,%s) RETURNING id
+        VALUES (%s,'assistant',%s,%s,%s,%s) RETURNING id
     """,
-        (cid, key, as_of, Jsonb(draft)),
+        (cid, content, key, as_of, Jsonb(draft) if draft else None),
     ).fetchone()
     return row["id"]
 

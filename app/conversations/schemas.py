@@ -39,6 +39,7 @@ class Conversation(BaseModel):
 
 class MessageCreated(BaseModel):
     assistant_message_id: UUID | None = None
+    assistant_content: str | None = None
     intent: Literal["search"] | None = None
     draft: Draft | None = None
     user_message_id: UUID

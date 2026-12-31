@@ -1,5 +1,7 @@
 # 교수 채용 검색 서비스 API 명세서
 
+> 아래는 M1 기준이다. 현재 브랜치에는 [M2 후속 검색과 이력](M2_API.md)이 추가됐다. 실행 전 앱 DB에 005까지 적용한다.
+
 백엔드 `dev`의 [e7499f4](https://github.com/flash21-internship/backend/tree/e7499f4) 기준으로 제공하는 HTTP API 16개를 정리했다. 전체 필드 형식은 문서 공개가 활성화된 서버의 `/api/openapi.json`과 `/api/docs`에서 확인할 수 있다. [실행 방법](../README.md) · [로드맵](../ROADMAP.md) · [협의 안건](MILESTONES.md)
 
 **M1은 첫 검색까지 지원한다.** 질문 해석은 등록된 예문을 인식하는 `MockAI`가 맡는다. 검색은 서버 설정에 따라 가상 정답 또는 PostgreSQL을 사용한다. 자유 질의 해석, 직전 결과에서 좁히기, 문서 업로드는 아직 제공하지 않는다.
@@ -115,7 +117,7 @@
 {"criteria_version":1,"scope":{"type":"initial"},"limit":10}
 ```
 
-현재 지원하는 범위는 `initial`뿐이다. 아래는 기본 `mock` 모드의 가상 응답이다.
+M1에서 지원하는 범위는 `initial`뿐이다. 아래는 기본 `mock` 모드의 가상 응답이다.
 
 ```json
 {

@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -10,16 +10,25 @@ from app.first_search import repository, service
 from app.first_search.contracts import (
     Confirmed,
     Contract,
+    Criteria,
     Draft,
     Edit,
     Matches,
-    Search,
     Selection,
+)
+from app.first_search.schemas import (
+    Confirm,
+    Entry,
+    History,
+    Scope,
+    Search,
+    SelectResult,
+    State,
 )
 
 router = APIRouter(
     prefix="/conversations/{cid}",
-    tags=["조건 및 첫 검색"],
+    tags=["조건 및 검색 이력"],
     responses={
         status: {"model": ErrorResponse}
         for status in (401, 403, 404, 409, 422, 502, 503, 504)
@@ -36,19 +45,12 @@ class Confirmation(Contract):
     criteria_version: int
     candidate_version: int | None
     search_required: bool
+    scope: Scope
 
 
-class Result(Matches):
-    result_id: UUID
-    label: str
-    source: Literal["mock", "database"]
-    criteria_version: int
-    candidate_version: int
-    base_result_id: UUID | None
-    total: int
+class Result(Entry, Matches):
+    criteria: Criteria
     next_cursor: str | None
-
-    unverifiable_total: int = 0
 
     @model_validator(mode="after")
     def count_unverifiable(self):
@@ -105,7 +107,7 @@ def cancel(cid: UUID, user_id: Owner, key: Key, body: Selection, service: Servic
     openapi_extra=CSRF_DOC,
     summary="현재 초안 확정",
 )
-def confirm(cid: UUID, user_id: Owner, key: Key, body: Selection, service: Services):
+def confirm(cid: UUID, user_id: Owner, key: Key, body: Confirm, service: Services):
     return service.execute(user_id, cid, key, "confirm", body)
 
 
@@ -114,7 +116,7 @@ def confirm(cid: UUID, user_id: Owner, key: Key, body: Selection, service: Servi
     status_code=201,
     response_model=Result,
     openapi_extra=CSRF_DOC,
-    summary="확정 조건으로 첫 검색",
+    summary="확정 범위에서 검색",
 )
 def search(cid: UUID, user_id: Owner, key: Key, body: Search, service: Services):
     return service.execute(user_id, cid, key, "search", body)
@@ -129,3 +131,25 @@ def result(
     cursor: Annotated[str | None, Query(max_length=80)] = None,
 ):
     return service.result(user_id, cid, rid, cursor, limit)
+
+
+@router.get("/results", response_model=History, summary="결과 이력과 활성 탭 조회")
+def history(
+    cid: UUID,
+    user_id: Owner,
+    limit: Limit = 20,
+    cursor: Annotated[str | None, Query(max_length=80)] = None,
+):
+    return repository.history(user_id, cid, cursor, limit)
+
+
+@router.post(
+    "/result-selection",
+    response_model=State,
+    openapi_extra=CSRF_DOC,
+    summary="저장된 결과 선택 또는 기본 후보군 복귀",
+)
+def select_result(
+    cid: UUID, user_id: Owner, key: Key, body: SelectResult, service: Services
+):
+    return service.execute(user_id, cid, key, "select", body)

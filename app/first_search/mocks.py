@@ -143,7 +143,7 @@ class MockSearch:
                 )
                 for ref in case["unknown_apply_nos"]
                 for rule in rules
-                if rule.field != "research_field"
+                if rule.field not in ("research_field", "field_group")
             )
 
         preferred = {}
@@ -168,4 +168,21 @@ class MockSearch:
                 for ref, refs in rows.items()
             ],
             unverifiable=missing,
+        )
+
+    def search_within(
+        self, criteria: Criteria, application_ids: frozenset[str]
+    ) -> Matches:
+        """Fixtures are complete in-memory sets with no database row limit."""
+        result = self.search(criteria)
+        return Matches(
+            items=[
+                row for row in result.items if row.application_id in application_ids
+            ],
+            unverifiable=[
+                issue
+                for issue in result.unverifiable
+                if issue.application_id is None
+                or issue.application_id in application_ids
+            ],
         )

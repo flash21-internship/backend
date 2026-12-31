@@ -54,7 +54,13 @@ def detail(cid: UUID, user_id: Owner):
 )
 def append(cid: UUID, body: CreateMessage, user_id: Owner, key: Key, service: Services):
     return db.append_message(
-        user_id, cid, body.content, body.as_of, key, on_saved=service.extract
+        user_id,
+        cid,
+        body.content,
+        body.as_of,
+        key,
+        extract=service.extract,
+        save_reply=service.save_reply,
     )
 
 

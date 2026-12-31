@@ -56,14 +56,17 @@ def within(text, start, end):
 
 
 def judge_paper(rows, want, ref, labels, top_venues):
-    assert want["first_author"] and (want.get("top_venue") or want.get("journal_index") == "SCIE")
-    start = ref.replace(year=ref.year - want["years"])
+    kci = want.get("journal_index") == "KCI"
+    assert want["first_author"] != kci and (kci or want.get("top_venue") or want.get("journal_index") == "SCIE")
+    # 저자를 가리지 않는 논문 수는 N년 전 같은 날을 빼고 그다음 날부터 센다.
+    start = ref.replace(year=ref.year - want["years"]) + timedelta(days=kci)
     papers = defaultdict(list)
     for row in rows:
         ok = all_of(
             one_of(labels.get(("achievement", row["kind_code"])), {"논문"}),
-            one_of(labels.get(("author", row["author_code"])), {"1저자", "공동1저자"}),
-            one_of(row["kind_code"], {"SCIE"}) if want.get("journal_index") == "SCIE"
+            kci or one_of(labels.get(("author", row["author_code"])), {"1저자", "공동1저자"}),
+            one_of(labels.get(("index", row["kind_code"])), {"KCI"}) if kci
+            else one_of(row["kind_code"], {"SCIE"}) if want.get("journal_index") == "SCIE"
             else one_of(row["venue"] and row["venue"].lower(), top_venues),
             within(row["published_at"], start, ref),
         )
@@ -126,6 +129,8 @@ def test_expected_answers(db, case):
     for person in cur.execute("SELECT * FROM applicants ORDER BY apply_no").fetchall():
         field = criteria["field"]
         verdicts = [field is None or one_of(labels.get(("field", person["field_code"])), {field})]
+        group = criteria.get("group")
+        verdicts.append(group is None or one_of(labels.get(("group", person["field_code"])), {group}))
         found = {}
         for key, (table, judge) in JUDGES.items():
             if criteria[key]:

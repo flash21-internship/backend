@@ -5,6 +5,7 @@ from fastapi import Request
 from app.api.errors import ErrorDetail, error_response
 from app.conversations import repository as db
 from app.first_search import service as flow
+from app.first_search.ai import AIUnavailable
 from app.first_search.contracts import SearchRejected, SearchUnavailable
 from app.first_search.mocks import UnsupportedExample
 
@@ -21,6 +22,7 @@ ERRORS = {
     ),
     flow.InvalidAI: (502, "INVALID_AI_RESPONSE", "AI 조건 응답을 확인할 수 없습니다."),
     flow.AITimeout: (504, "AI_TIMEOUT", "조건 추출 시간이 초과되었습니다."),
+    AIUnavailable: (503, "AI_UNAVAILABLE", "조건 추출 서버에 연결할 수 없습니다."),
     flow.SearchTimeout: (504, "SEARCH_TIMEOUT", "검색 시간이 초과되었습니다."),
     flow.InvalidEdit: (422, "INVALID_INPUT", "조건 형식과 식별자를 확인해 주세요."),
     flow.StaleVersion: (409, "STALE_VERSION", "현재 조건을 다시 확인해 주세요."),
@@ -65,6 +67,7 @@ async def conversation_error(request: Request, exc: Exception):
                     db.InProgress,
                     db.StorageUnavailable,
                     flow.AITimeout,
+                    AIUnavailable,
                     flow.SearchTimeout,
                     SearchUnavailable,
                 ),

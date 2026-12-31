@@ -1,10 +1,12 @@
 # 교수 채용 검색 서비스 API 명세서
 
-백엔드 `dev`의 [e7499f4](https://github.com/flash21-internship/backend/tree/e7499f4) 기준으로 제공하는 HTTP API 16개를 정리했다. 전체 필드 형식은 문서 공개가 활성화된 서버의 `/api/openapi.json`과 `/api/docs`에서 확인할 수 있다. [실행 방법](../README.md) · [로드맵](../ROADMAP.md) · [협의 안건](MILESTONES.md)
+이 문서는 [M1 당시의 API 16개](https://github.com/flash21-internship/backend/tree/e7499f4)를 기준으로 로그인부터 첫 검색까지 설명합니다. 현재 버전에서는 [후속 검색과 이력](M2_API.md)도 지원합니다. 실행 전 앱 DB에 마이그레이션 005까지 적용하세요.
 
-**M1은 첫 검색까지 지원한다.** 질문 해석은 등록된 예문을 인식하는 `MockAI`가 맡는다. 검색은 서버 설정에 따라 가상 정답 또는 PostgreSQL을 사용한다. 자유 질의 해석, 직전 결과에서 좁히기, 문서 업로드는 아직 제공하지 않는다.
+예문은 `MockAI`로 재현할 수 있습니다. 자연어 질문을 사용하려면 `FIRST_SEARCH_EXTRACTOR=ai`와 `AI_URL`을 설정합니다. 실제 DB 조회는 `FIRST_SEARCH_BACKEND=database`로 따로 선택합니다. 문서 업로드는 M3 계획에 포함됩니다.
 
-> [#25](https://github.com/flash21-internship/backend/pull/25)에서 검색 조건과 확인 불가 응답이 확장됐다. 아래 예시는 모의 검색 기준이다. 해당 버전의 [DB 검색 테스트](https://github.com/flash21-internship/backend/actions/runs/52702263462)에서 실패가 발생해 DB 모드는 재검증이 필요하다.
+[실행 방법](../README.md) · [로드맵](../ROADMAP.md) · [협의 안건](MILESTONES.md) · 최신 필드와 응답은 문서 공개가 활성화된 서버의 `/api/openapi.json`과 `/api/docs`에서 확인하세요.
+
+> [#25](https://github.com/flash21-internship/backend/pull/25)에서 검색 조건과 확인 불가 응답이 확장됐다. 아래 예시는 모의 검색 기준이다. 해당 버전에서 실패한 DB 검색 테스트는 [#27](https://github.com/flash21-internship/backend/pull/27)에서 해결하고 [재검증](../ROADMAP.md#m1-후속-검증)했다.
 
 ## 1. 공통 규칙
 
@@ -49,7 +51,7 @@
 
 - `cid`는 생성 응답의 `conversation_id`(UUID)다. 제목은 1~200자이며 생략하면 “새 대화”다. 대화에는 `title`, `created_at`, `criteria_version`, `candidate_version`, `active_result_id`, `input_locked`가 포함된다.
 - 본문은 공백만으로 작성할 수 없으며 최대 16,000자다. `as_of`는 YYYY-MM-DD이며 생략하면 저장 시점의 한국 날짜를 사용한다.
-- 저장 응답은 `user_message_id`, `content`, `as_of`, `created_at`을 반환한다. 등록된 질문이면 `intent="search"`, `assistant_message_id`, `draft`도 반환한다. 일반 메시지는 새 조건 카드를 만들지 않는다. 이력에서는 `message_id`와 `role`(user 또는 assistant)을 사용한다.
+- 저장 응답은 `user_message_id`, `content`, `as_of`, `created_at`을 반환한다. 검색 질문이면 `intent="search"`, `assistant_message_id`, `assistant_content`, `draft`도 반환한다. `assistant_content`는 채팅에 보여 줄 답이며 조건으로 옮기지 못한 말과 이유가 들어간다. 조건을 하나도 찾지 못하면 `draft` 없이 답만 반환할 수 있다. 일반 메시지는 새 조건 카드를 만들지 않는다. 이력에서는 `message_id`와 `role`(user 또는 assistant)을 사용한다.
 
 ### 조건과 검색
 
@@ -115,7 +117,7 @@
 {"criteria_version":1,"scope":{"type":"initial"},"limit":10}
 ```
 
-현재 지원하는 범위는 `initial`뿐이다. 아래는 기본 `mock` 모드의 가상 응답이다.
+M1에서 지원하는 범위는 `initial`뿐이다. 아래는 기본 `mock` 모드의 가상 응답이다.
 
 ```json
 {

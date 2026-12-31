@@ -1,0 +1,2269 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Flash21 M2 · 후보군과 결과 이력",
+    "version": "0.2.0",
+    "description": "B 구현 · 미배포. DB 후속 검색은 앞 결과의 지원서 안에서만 조회한다. 첫 검색과 후속 검색, 복원, 탭 선택만 포함. 쿠키와 동일 출처 사용."
+  },
+  "paths": {
+    "/api/conversations/{cid}/criteria/confirm": {
+      "post": {
+        "summary": "조건과 검색 범위 확정",
+        "operationId": "postConfirmation",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[!-~]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "조건과 검색 범위 확정",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Confirmation"
+                },
+                "example": {
+                  "criteria_version": 3,
+                  "candidate_version": 1,
+                  "scope": {
+                    "type": "result",
+                    "candidate_version": 1,
+                    "result_id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "search_required": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "STALE_VERSION / IDEMPOTENCY_CONFLICT / REQUEST_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "STALE_VERSION",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_INPUT / UNVERIFIABLE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_INPUT",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONVERSATION_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "CONVERSATION_UNAVAILABLE",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": true
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirm"
+              },
+              "example": {
+                "draft_id": "00000000-0000-4000-8000-000000000009",
+                "revision": 1,
+                "scope": {
+                  "type": "result",
+                  "candidate_version": 1,
+                  "result_id": "00000000-0000-4000-8000-000000000002"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/conversations/{cid}/search": {
+      "post": {
+        "summary": "검색 실행 및 결과 저장",
+        "operationId": "postResultPage",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[!-~]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "검색 실행 및 결과 저장",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultPage"
+                },
+                "example": {
+                  "result_id": "00000000-0000-4000-8000-000000000003",
+                  "label": "R3",
+                  "source": "database",
+                  "criteria_version": 3,
+                  "candidate_version": 1,
+                  "base_result_id": "00000000-0000-4000-8000-000000000002",
+                  "scope": {
+                    "type": "result",
+                    "candidate_version": 1,
+                    "result_id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "total": 1,
+                  "unverifiable_total": 0,
+                  "criteria": {
+                    "as_of": "2026-12-31",
+                    "required": {
+                      "op": "and",
+                      "items": [
+                        {
+                          "id": "f1",
+                          "field": "research_field",
+                          "operator": "eq",
+                          "value": "로봇"
+                        }
+                      ]
+                    },
+                    "preferred": []
+                  },
+                  "items": [
+                    {
+                      "application_id": "2",
+                      "research_field": "로봇",
+                      "evidence": [
+                        {
+                          "id": "p2",
+                          "type": "profile",
+                          "title": "연구 분야 · 로봇",
+                          "criterion_id": "f1"
+                        }
+                      ],
+                      "matched_preferred": []
+                    }
+                  ],
+                  "unverifiable": [],
+                  "next_cursor": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "STALE_VERSION / IDEMPOTENCY_CONFLICT / REQUEST_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "STALE_VERSION",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_INPUT / SQL_REJECTED / MOCK_NOT_CONFIGURED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_INPUT",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "INVALID_SEARCH_RESPONSE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_SEARCH_RESPONSE",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONVERSATION_UNAVAILABLE / SEARCH_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "CONVERSATION_UNAVAILABLE",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": true
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "SEARCH_TIMEOUT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "SEARCH_TIMEOUT",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": true
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Search"
+              },
+              "example": {
+                "criteria_version": 3,
+                "scope": {
+                  "type": "result",
+                  "candidate_version": 1,
+                  "result_id": "00000000-0000-4000-8000-000000000002"
+                },
+                "limit": 20
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/conversations/{cid}/results": {
+      "get": {
+        "summary": "전체 버전의 결과 이력과 현재 선택 조회",
+        "operationId": "getHistory",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "전체 버전의 결과 이력과 현재 선택 조회",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                },
+                "example": {
+                  "candidate_version": 1,
+                  "root_result_id": "00000000-0000-4000-8000-000000000001",
+                  "active_result_id": "00000000-0000-4000-8000-000000000003",
+                  "selection_revision": 3,
+                  "items": [
+                    {
+                      "result_id": "00000000-0000-4000-8000-000000000003",
+                      "label": "R3",
+                      "source": "database",
+                      "criteria_version": 3,
+                      "candidate_version": 1,
+                      "base_result_id": "00000000-0000-4000-8000-000000000002",
+                      "scope": {
+                        "type": "result",
+                        "candidate_version": 1,
+                        "result_id": "00000000-0000-4000-8000-000000000002"
+                      },
+                      "total": 1,
+                      "unverifiable_total": 0
+                    },
+                    {
+                      "result_id": "00000000-0000-4000-8000-000000000002",
+                      "label": "R2",
+                      "source": "database",
+                      "criteria_version": 2,
+                      "candidate_version": 1,
+                      "base_result_id": "00000000-0000-4000-8000-000000000001",
+                      "scope": {
+                        "type": "base",
+                        "candidate_version": 1
+                      },
+                      "total": 2,
+                      "unverifiable_total": 0
+                    },
+                    {
+                      "result_id": "00000000-0000-4000-8000-000000000001",
+                      "label": "R1",
+                      "source": "database",
+                      "criteria_version": 1,
+                      "candidate_version": 1,
+                      "base_result_id": null,
+                      "scope": {
+                        "type": "initial"
+                      },
+                      "total": 3,
+                      "unverifiable_total": 0
+                    }
+                  ],
+                  "pending_search": null,
+                  "next_cursor": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_INPUT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_INPUT",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONVERSATION_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "CONVERSATION_UNAVAILABLE",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": true
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/conversations/{cid}/results/{rid}": {
+      "get": {
+        "summary": "저장한 결과 페이지 읽기",
+        "operationId": "getResultPage",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "저장한 결과 페이지 읽기",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultPage"
+                },
+                "example": {
+                  "result_id": "00000000-0000-4000-8000-000000000003",
+                  "label": "R3",
+                  "source": "database",
+                  "criteria_version": 3,
+                  "candidate_version": 1,
+                  "base_result_id": "00000000-0000-4000-8000-000000000002",
+                  "scope": {
+                    "type": "result",
+                    "candidate_version": 1,
+                    "result_id": "00000000-0000-4000-8000-000000000002"
+                  },
+                  "total": 1,
+                  "unverifiable_total": 0,
+                  "criteria": {
+                    "as_of": "2026-12-31",
+                    "required": {
+                      "op": "and",
+                      "items": [
+                        {
+                          "id": "f1",
+                          "field": "research_field",
+                          "operator": "eq",
+                          "value": "로봇"
+                        }
+                      ]
+                    },
+                    "preferred": []
+                  },
+                  "items": [
+                    {
+                      "application_id": "2",
+                      "research_field": "로봇",
+                      "evidence": [
+                        {
+                          "id": "p2",
+                          "type": "profile",
+                          "title": "연구 분야 · 로봇",
+                          "criterion_id": "f1"
+                        }
+                      ],
+                      "matched_preferred": []
+                    }
+                  ],
+                  "unverifiable": [],
+                  "next_cursor": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_INPUT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_INPUT",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONVERSATION_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "CONVERSATION_UNAVAILABLE",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": true
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/conversations/{cid}/result-selection": {
+      "post": {
+        "summary": "현재 버전 내 탭 선택 또는 기본 복귀",
+        "operationId": "postState",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[!-~]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "현재 버전 내 탭 선택 또는 기본 복귀",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                },
+                "example": {
+                  "candidate_version": 1,
+                  "root_result_id": "00000000-0000-4000-8000-000000000001",
+                  "active_result_id": "00000000-0000-4000-8000-000000000001",
+                  "selection_revision": 4
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "STALE_VERSION / IDEMPOTENCY_CONFLICT / REQUEST_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "STALE_VERSION",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_INPUT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_INPUT",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": false
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONVERSATION_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "CONVERSATION_UNAVAILABLE",
+                    "message": "요청을 처리하지 못했습니다.",
+                    "retryable": true
+                  },
+                  "request_id": "00000000-0000-4000-8000-000000000008"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectResult"
+              },
+              "example": {
+                "selection_revision": 3,
+                "target": {
+                  "type": "base",
+                  "candidate_version": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Base": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "base",
+            "title": "Type",
+            "type": "string"
+          },
+          "candidate_version": {
+            "minimum": 1,
+            "title": "Candidate Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type",
+          "candidate_version"
+        ],
+        "title": "Base",
+        "type": "object"
+      },
+      "Initial": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "initial",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Initial",
+        "type": "object"
+      },
+      "ResultScope": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "result",
+            "title": "Type",
+            "type": "string"
+          },
+          "candidate_version": {
+            "minimum": 1,
+            "title": "Candidate Version",
+            "type": "integer"
+          },
+          "result_id": {
+            "format": "uuid",
+            "title": "Result Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "candidate_version",
+          "result_id"
+        ],
+        "title": "ResultScope",
+        "type": "object"
+      },
+      "Confirm": {
+        "additionalProperties": false,
+        "properties": {
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "scope": {
+            "discriminator": {
+              "mapping": {
+                "base": "#/components/schemas/Base",
+                "initial": "#/components/schemas/Initial",
+                "result": "#/components/schemas/ResultScope"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Initial"
+              },
+              {
+                "$ref": "#/components/schemas/Base"
+              },
+              {
+                "$ref": "#/components/schemas/ResultScope"
+              }
+            ],
+            "title": "Scope",
+            "default": {
+              "type": "initial"
+            }
+          }
+        },
+        "required": [
+          "draft_id",
+          "revision"
+        ],
+        "title": "Confirm",
+        "type": "object"
+      },
+      "Confirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria_version": {
+            "minimum": 1,
+            "title": "Criteria Version",
+            "type": "integer"
+          },
+          "candidate_version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Version"
+          },
+          "search_required": {
+            "title": "Search Required",
+            "type": "boolean"
+          },
+          "scope": {
+            "discriminator": {
+              "mapping": {
+                "base": "#/components/schemas/Base",
+                "initial": "#/components/schemas/Initial",
+                "result": "#/components/schemas/ResultScope"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Initial"
+              },
+              {
+                "$ref": "#/components/schemas/Base"
+              },
+              {
+                "$ref": "#/components/schemas/ResultScope"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "criteria_version",
+          "candidate_version",
+          "search_required",
+          "scope"
+        ],
+        "title": "Confirmation",
+        "type": "object"
+      },
+      "Search": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria_version": {
+            "minimum": 1,
+            "title": "Criteria Version",
+            "type": "integer"
+          },
+          "scope": {
+            "discriminator": {
+              "mapping": {
+                "base": "#/components/schemas/Base",
+                "initial": "#/components/schemas/Initial",
+                "result": "#/components/schemas/ResultScope"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Initial"
+              },
+              {
+                "$ref": "#/components/schemas/Base"
+              },
+              {
+                "$ref": "#/components/schemas/ResultScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "criteria_version",
+          "scope"
+        ],
+        "title": "Search",
+        "type": "object"
+      },
+      "Accepted": {
+        "additionalProperties": false,
+        "description": "적은 모집 분야에 한해 index 논문을 counts_as 논문으로 인정한다.",
+        "properties": {
+          "fields": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[^\\x00]+$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "index": {
+            "enum": [
+              "SCIE",
+              "SSCI",
+              "A&HCI",
+              "SCOPUS",
+              "KCI"
+            ],
+            "title": "Index",
+            "type": "string"
+          },
+          "counts_as": {
+            "enum": [
+              "SCIE",
+              "SSCI",
+              "A&HCI",
+              "SCOPUS",
+              "KCI"
+            ],
+            "title": "Counts As",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fields",
+          "index",
+          "counts_as"
+        ],
+        "title": "Accepted",
+        "type": "object"
+      },
+      "Career": {
+        "additionalProperties": false,
+        "properties": {
+          "workplace": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Workplace",
+            "type": "string"
+          },
+          "min_years": {
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Min Years",
+            "type": "integer"
+          },
+          "ongoing": {
+            "default": false,
+            "title": "Ongoing",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "workplace",
+          "min_years"
+        ],
+        "title": "Career",
+        "type": "object"
+      },
+      "Criteria": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "required": {
+            "$ref": "#/components/schemas/Group"
+          },
+          "preferred": {
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "maxItems": 20,
+            "title": "Preferred",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "required"
+        ],
+        "title": "Criteria",
+        "type": "object"
+      },
+      "Degree": {
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Level",
+            "type": "string"
+          },
+          "major": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Major",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "major"
+        ],
+        "title": "Degree",
+        "type": "object"
+      },
+      "Evidence": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "profile",
+              "paper",
+              "degree",
+              "career"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "criterion_id": {
+            "title": "Criterion Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "criterion_id"
+        ],
+        "title": "Evidence",
+        "type": "object"
+      },
+      "Group": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "enum": [
+              "and",
+              "or"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Rule"
+                },
+                {
+                  "$ref": "#/components/schemas/Group"
+                }
+              ]
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "items"
+        ],
+        "title": "Group",
+        "type": "object"
+      },
+      "GroupOfField": {
+        "additionalProperties": false,
+        "description": "모집 분야의 계열. answers에는 계열을 알 수 없는 분야를 사용자에게 되물어 받은 답을 넣는다.",
+        "properties": {
+          "group": {
+            "enum": [
+              "인문",
+              "이공"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "answers": {
+            "maxProperties": 50,
+            "patternProperties": {
+              "^[^\\x00]+$": {
+                "enum": [
+                  "인문",
+                  "이공"
+                ],
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "title": "Answers",
+            "type": "object"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "title": "GroupOfField",
+        "type": "object"
+      },
+      "Papers": {
+        "additionalProperties": false,
+        "description": "빈 목록은 제한 없음을 뜻한다. 주저자는 1저자와 교신저자를 함께 넣는다.",
+        "properties": {
+          "min_count": {
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Min Count",
+            "type": "integer"
+          },
+          "authors": {
+            "items": {
+              "enum": [
+                "1저자",
+                "교신저자",
+                "공동저자"
+              ],
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Authors",
+            "type": "array"
+          },
+          "indexes": {
+            "items": {
+              "enum": [
+                "SCIE",
+                "SSCI",
+                "A&HCI",
+                "SCOPUS",
+                "KCI"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Indexes",
+            "type": "array"
+          },
+          "accepted": {
+            "items": {
+              "$ref": "#/components/schemas/Accepted"
+            },
+            "maxItems": 10,
+            "title": "Accepted",
+            "type": "array"
+          }
+        },
+        "required": [
+          "min_count"
+        ],
+        "title": "Papers",
+        "type": "object"
+      },
+      "Record": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "Record",
+        "type": "object"
+      },
+      "Row": {
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00]+$",
+            "title": "Application Id",
+            "type": "string"
+          },
+          "research_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Research Field"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "minItems": 1,
+            "title": "Evidence",
+            "type": "array"
+          },
+          "matched_preferred": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Preferred",
+            "type": "array"
+          }
+        },
+        "required": [
+          "application_id",
+          "evidence",
+          "matched_preferred"
+        ],
+        "title": "Row",
+        "type": "object"
+      },
+      "Rule": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "research_field",
+              "top_first_author_count",
+              "scie_first_author_count",
+              "sci_paper_count",
+              "paper_count",
+              "field_group",
+              "degree",
+              "career"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "operator": {
+            "enum": [
+              "eq",
+              "gte"
+            ],
+            "title": "Operator",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/Degree"
+              },
+              {
+                "$ref": "#/components/schemas/Career"
+              },
+              {
+                "$ref": "#/components/schemas/Papers"
+              },
+              {
+                "$ref": "#/components/schemas/GroupOfField"
+              },
+              {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "title": "Value"
+          },
+          "years": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Years"
+          },
+          "decisions": {
+            "maxProperties": 5000,
+            "patternProperties": {
+              "^[^\\s\\x00]+$": {
+                "type": "boolean"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "title": "Decisions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "field",
+          "operator",
+          "value"
+        ],
+        "title": "Rule",
+        "type": "object"
+      },
+      "Unknown": {
+        "additionalProperties": false,
+        "description": "ask_group_of와 ask_ongoing이 없으면 지원서별로 되묻고, 답을 Rule.decisions에 넣어 다시 검색한다.",
+        "properties": {
+          "criterion_id": {
+            "title": "Criterion Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "application_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[^\\s\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Application Id"
+          },
+          "ask_group_of": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ask Group Of"
+          },
+          "ask_ongoing": {
+            "default": false,
+            "title": "Ask Ongoing",
+            "type": "boolean"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "title": "Records",
+            "type": "array"
+          }
+        },
+        "required": [
+          "criterion_id",
+          "reason"
+        ],
+        "title": "Unknown",
+        "type": "object"
+      },
+      "ResultPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "unverifiable": {
+            "items": {
+              "$ref": "#/components/schemas/Unknown"
+            },
+            "title": "Unverifiable",
+            "type": "array"
+          },
+          "result_id": {
+            "format": "uuid",
+            "title": "Result Id",
+            "type": "string"
+          },
+          "label": {
+            "pattern": "^R[1-9][0-9]*$",
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "mock",
+              "database"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "criteria_version": {
+            "minimum": 1,
+            "title": "Criteria Version",
+            "type": "integer"
+          },
+          "candidate_version": {
+            "minimum": 1,
+            "title": "Candidate Version",
+            "type": "integer"
+          },
+          "base_result_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Result Id"
+          },
+          "scope": {
+            "discriminator": {
+              "mapping": {
+                "base": "#/components/schemas/Base",
+                "initial": "#/components/schemas/Initial",
+                "result": "#/components/schemas/ResultScope"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Initial"
+              },
+              {
+                "$ref": "#/components/schemas/Base"
+              },
+              {
+                "$ref": "#/components/schemas/ResultScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "total": {
+            "minimum": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "unverifiable_total": {
+            "minimum": 0,
+            "title": "Unverifiable Total",
+            "type": "integer"
+          },
+          "criteria": {
+            "$ref": "#/components/schemas/Criteria"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "unverifiable",
+          "result_id",
+          "label",
+          "source",
+          "criteria_version",
+          "candidate_version",
+          "base_result_id",
+          "scope",
+          "total",
+          "unverifiable_total",
+          "criteria",
+          "next_cursor"
+        ],
+        "title": "ResultPage",
+        "type": "object"
+      },
+      "Entry": {
+        "additionalProperties": false,
+        "properties": {
+          "result_id": {
+            "format": "uuid",
+            "title": "Result Id",
+            "type": "string"
+          },
+          "label": {
+            "pattern": "^R[1-9][0-9]*$",
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "mock",
+              "database"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "criteria_version": {
+            "minimum": 1,
+            "title": "Criteria Version",
+            "type": "integer"
+          },
+          "candidate_version": {
+            "minimum": 1,
+            "title": "Candidate Version",
+            "type": "integer"
+          },
+          "base_result_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Result Id"
+          },
+          "scope": {
+            "discriminator": {
+              "mapping": {
+                "base": "#/components/schemas/Base",
+                "initial": "#/components/schemas/Initial",
+                "result": "#/components/schemas/ResultScope"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Initial"
+              },
+              {
+                "$ref": "#/components/schemas/Base"
+              },
+              {
+                "$ref": "#/components/schemas/ResultScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "total": {
+            "minimum": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "unverifiable_total": {
+            "minimum": 0,
+            "title": "Unverifiable Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "result_id",
+          "label",
+          "source",
+          "criteria_version",
+          "candidate_version",
+          "base_result_id",
+          "scope",
+          "total",
+          "unverifiable_total"
+        ],
+        "title": "Entry",
+        "type": "object"
+      },
+      "History": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Version"
+          },
+          "root_result_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Result Id"
+          },
+          "active_result_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Result Id"
+          },
+          "selection_revision": {
+            "minimum": 0,
+            "title": "Selection Revision",
+            "type": "integer"
+          },
+          "pending_search": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Search"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "candidate_version",
+          "root_result_id",
+          "active_result_id",
+          "selection_revision",
+          "pending_search",
+          "items",
+          "next_cursor"
+        ],
+        "title": "History",
+        "type": "object"
+      },
+      "SelectResult": {
+        "additionalProperties": false,
+        "properties": {
+          "selection_revision": {
+            "minimum": 0,
+            "title": "Selection Revision",
+            "type": "integer"
+          },
+          "target": {
+            "discriminator": {
+              "mapping": {
+                "base": "#/components/schemas/Base",
+                "result": "#/components/schemas/ResultScope"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Base"
+              },
+              {
+                "$ref": "#/components/schemas/ResultScope"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "selection_revision",
+          "target"
+        ],
+        "title": "SelectResult",
+        "type": "object"
+      },
+      "State": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Version"
+          },
+          "root_result_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Result Id"
+          },
+          "active_result_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Result Id"
+          },
+          "selection_revision": {
+            "minimum": 0,
+            "title": "Selection Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "candidate_version",
+          "root_result_id",
+          "active_result_id",
+          "selection_revision"
+        ],
+        "title": "State",
+        "type": "object"
+      },
+      "Problem": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "retryable": {
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
+        "title": "Problem",
+        "type": "object"
+      },
+      "Error": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/Problem"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "title": "Error",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "session"
+      }
+    }
+  },
+  "security": [
+    {
+      "session": []
+    }
+  ]
+}

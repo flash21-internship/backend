@@ -3,7 +3,7 @@
   "info": {
     "title": "Flash21 M2 · 후보군과 결과 이력",
     "version": "0.2.0",
-    "description": "B 구현 · 미배포. DB 후속 검색은 C-06이 필요하다. 첫 검색과 후속 검색, 복원, 탭 선택만 포함. 쿠키와 동일 출처 사용."
+    "description": "B 구현 · 미배포. DB 후속 검색은 앞 결과의 지원서 안에서만 조회한다. 첫 검색과 후속 검색, 복원, 탭 선택만 포함. 쿠키와 동일 출처 사용."
   },
   "paths": {
     "/api/conversations/{cid}/criteria/confirm": {

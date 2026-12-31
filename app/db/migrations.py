@@ -10,6 +10,7 @@ MIGRATIONS = (
     "002_conversations.sql",
     "003_first_search.sql",
     "004_result_source.sql",
+    "005_result_history.sql",
 )
 
 

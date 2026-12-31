@@ -1,4 +1,4 @@
-"""M1 criteria and first-search state transitions."""
+"""Criteria and result history state transitions."""
 
 from uuid import uuid4
 
@@ -13,8 +13,10 @@ from app.first_search.contracts import (
     Extractor,
     Matches,
     SearchService,
+    SearchUnavailable,
 )
 from app.first_search.mocks import MockSearch
+from app.first_search.schemas import State
 
 
 class StaleVersion(Exception):
@@ -94,7 +96,7 @@ class FirstSearch:
         )
 
     def execute(self, owner, cid, key, operation, body):
-        if operation not in {"search", "edit", "cancel", "confirm"}:
+        if operation not in {"search", "edit", "cancel", "confirm", "select"}:
             raise ValueError("Unknown criteria operation")
         payload = body.model_dump(mode="json", exclude_none=True)
         with db.transaction() as conn:
@@ -102,11 +104,26 @@ class FirstSearch:
             state = db.owned(conn, owner, cid, writing=True)
             saved = store.previous_request(conn, cid, operation, key)
             if saved:
+                if operation == "confirm":
+                    saved["payload"].setdefault("scope", {"type": "initial"})
+                    saved["response"].setdefault("scope", {"type": "initial"})
                 if saved["payload"] != payload:
                     raise db.KeyConflict
-                return saved["response"]
+                response = saved["response"]
+                if operation == "search" and "criteria" not in response:
+                    version = store.confirmed(conn, cid, response["criteria_version"])
+                    response.update(scope=version["scope"], criteria=card(version))
+                return response
             if operation == "search":
-                result = self.initial(conn, owner, cid, state, body)
+                result = self.run_search(conn, owner, cid, state, body)
+            elif operation == "select":
+                selected = store.selection(conn, cid)
+                if selected["selection_revision"] != body.selection_revision:
+                    raise StaleVersion
+                target = resolve_target(conn, cid, selected, body.target)
+                result = State.model_validate(
+                    store.select_result(conn, cid, target["id"])
+                ).model_dump(mode="json")
             else:
                 result = self.change(conn, cid, state, operation, body)
             store.record_request(conn, cid, operation, key, payload, result)
@@ -125,7 +142,9 @@ class FirstSearch:
             return None
         data = {k: current[k] for k in Criteria.model_fields}
         data.update(
-            body.model_dump(exclude={"draft_id", "revision"}, exclude_unset=True)
+            body.model_dump(
+                exclude={"draft_id", "revision", "scope"}, exclude_unset=True
+            )
         )
         try:
             criteria = Criteria.model_validate(data)
@@ -147,48 +166,112 @@ class FirstSearch:
         confirmed = Confirmed(
             **criteria.model_dump(), criteria_version=version, unverifiable=missing
         )
-        store.confirm(conn, cid, version, confirmed)
+        scope = body.scope.model_dump(mode="json")
+        if body.scope.type != "initial":
+            resolve_target(
+                conn, cid, store.selection(conn, cid), body.scope, self.source
+            )
+        store.confirm(conn, cid, version, confirmed, scope)
         return dict(
             criteria_version=version,
             candidate_version=state["candidate_version"],
             search_required=True,
+            scope=scope,
         )
 
-    def initial(self, conn, owner, cid, state, body):
+    def run_search(self, conn, owner, cid, state, body):
         if body.criteria_version != state["criteria_version"]:
+            raise StaleVersion
+        saved = store.confirmed(conn, cid, body.criteria_version)
+        if saved["scope"] != body.scope.model_dump(mode="json"):
             raise StaleVersion
         row = store.existing_result(conn, cid, body.criteria_version)
         if row:
             return page(row, None, body.limit)
 
         store.reserve_search(conn, cid)
-        saved = store.confirmed(conn, cid, body.criteria_version)
-        criteria = Criteria.model_validate({k: saved[k] for k in Criteria.model_fields})
-        # Only reads so far. Release the conversation row before calling C.
-        conn.commit()
-        matches = self.fetch_matches(criteria)
+        selected = store.selection(conn, cid)
+        criteria = Criteria.model_validate(card(saved))
+        parent = allowed = None
+        version = (selected["candidate_version"] or 0) + 1
+        if body.scope.type != "initial":
+            target = resolve_target(conn, cid, selected, body.scope, self.source)
+            parent = target["id"]
+            version = target["candidate_version"]
+            root = (
+                target
+                if parent == selected["root_result_id"]
+                else store.pool(conn, cid, selected["root_result_id"])
+            )
+            if (
+                root["source"] != self.source
+                or None in root["ids"]
+                or None in target["ids"]
+            ):
+                raise StaleVersion
+            allowed = frozenset(root["ids"]).intersection(target["ids"])
 
-        state = db.owned(conn, owner, cid, writing=True)
-        if body.criteria_version != state["criteria_version"]:
+        # Release the row for edits while the session-level search lock stays held.
+        conn.commit()
+        matches = self.fetch_matches(criteria, allowed)
+        current = db.owned(conn, owner, cid, writing=True)
+        if (
+            body.criteria_version != current["criteria_version"]
+            or store.selection(conn, cid) != selected
+        ):
             raise StaleVersion
-        version = (state["candidate_version"] or 0) + 1
         row = store.activate(
-            conn, cid, body.criteria_version, version, matches, self.source
+            conn, cid, body.criteria_version, version, matches, self.source, parent
         )
         return page(row, None, body.limit)
 
-    def fetch_matches(self, criteria: Criteria) -> Matches:
+    def fetch_matches(
+        self, criteria: Criteria, allowed: frozenset[str] | None = None
+    ) -> Matches:
         try:
-            raw = self.search.search(criteria)
+            if allowed is None:
+                raw = self.search.search(criteria)
+            elif not allowed:
+                return Matches(items=[], unverifiable=[])
+            else:
+                # C-06 is optional. Never emulate it with an unscoped, capped DB query.
+                within = getattr(self.search, "search_within", None)
+                if not callable(within):
+                    raise SearchUnavailable
+                raw = within(criteria, allowed)
             if isinstance(raw, Matches):
                 raw = raw.model_dump()
             matches = Matches.model_validate(raw)
             validate_references(matches, criteria)
+            if allowed is not None and (
+                any(row.application_id not in allowed for row in matches.items)
+                or any(
+                    u.application_id is not None and u.application_id not in allowed
+                    for u in matches.unverifiable
+                )
+            ):
+                raise InvalidSearchResponse
             return matches
         except ValidationError:
             raise InvalidSearchResponse from None
         except TimeoutError:
             raise SearchTimeout from None
+
+
+def resolve_target(conn, cid, selected, scope, source=None):
+    if scope.candidate_version != selected["candidate_version"]:
+        raise StaleVersion
+    rid = scope.result_id if scope.type == "result" else selected["root_result_id"]
+    target = store.pool(conn, cid, rid)
+    if target["candidate_version"] != scope.candidate_version or (
+        source is not None and target["source"] != source
+    ):
+        raise StaleVersion
+    return target
+
+
+def card(row):
+    return {k: row["criteria"][k] for k in Criteria.model_fields}
 
 
 def result(owner, cid, rid, cursor, limit):
@@ -225,11 +308,13 @@ def page(row, cursor, limit):
     version = row["candidate_version"]
     return dict(
         result_id=rid,
-        label=f"R{version}",
+        label=f"R{row['result_no']}",
+        criteria=card(row),
+        scope=row["scope"],
         source=row["source"],
         criteria_version=row["criteria_version"],
         candidate_version=version,
-        base_result_id=None,
+        base_result_id=str(row["base_result_id"]) if row["base_result_id"] else None,
         total=len(items),
         items=items[start:end],
         next_cursor=f"{rid}:{end}" if end < len(items) else None,

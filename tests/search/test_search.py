@@ -357,3 +357,78 @@ def test_default_limit_excludes_unknown_applications(db):
         db.execute("INSERT INTO applicants (apply_no, field_code) VALUES (%s, 'F2')", (f"X{size}",))
     with pytest.raises(SearchRejected):
         search(db, criteria(ROBOTICS))
+
+
+CS_PHD = {"id": "d", "field": "degree", "operator": "eq", "value": {"level": "박사", "major": "컴퓨터공학"}}
+
+
+@pytest.mark.parametrize(
+    "scope,met,unverifiable",
+    [
+        # 전체에서는 A01, A03, A09가 충족하고 A05, A08, A10이 확인 불가다.
+        (["A01", "A02", "A09"], ["A01", "A09"], set()),
+        (["A02", "A05"], [], {("d", "A05")}),
+        (["A02", "없는 번호", "A01' OR '1'='1"], [], set()),
+        ([], [], set()),
+    ],
+)
+def test_search_within_scope(db, scope, met, unverifiable):
+    wanted = criteria(CS_PHD)
+    matches = DatabaseSearch(lambda: nullcontext(db)).search_within(wanted, frozenset(scope))
+    validate_references(matches, wanted)
+    assert [r.application_id for r in matches.items] == met
+    assert unknown(matches) == unverifiable
+
+
+def test_scope_applies_to_every_or_branch_and_before_the_limit(db, monkeypatch):
+    engine = DatabaseSearch(lambda: nullcontext(db))
+    either = criteria(CS_PHD, ROBOTICS, op="or")
+    monkeypatch.setenv("SEARCH_MAX_ROWS", "2")
+    with pytest.raises(SearchRejected):
+        engine.search(either)
+    matches = engine.search_within(either, frozenset({"A03", "A04"}))
+    assert [r.application_id for r in matches.items] == ["A03", "A04"]
+
+
+def test_missing_scope_never_searches_everyone():
+    with pytest.raises(TypeError):
+        DatabaseSearch(lambda: pytest.fail("connected")).search_within(criteria(CS_PHD), None)
+
+
+def test_follow_up_searches_stay_inside_the_first_result(database, local_source, monkeypatch):
+    """M2: 첫 검색 → 그 안에서 좁히기 → 좁힌 결과에서 다시 좁히기 → 기본 후보군에서 다시 찾기."""
+    load(database)
+    monkeypatch.setenv("FIRST_SEARCH_BACKEND", "database")
+    origin = "https://test.example"
+    with TestClient(create_app(), base_url=origin, headers={"Origin": origin}) as client:
+
+        def post(path, body):
+            response = client.post(path, json=body, headers={"Idempotency-Key": str(uuid4())})
+            assert response.is_success, response.text
+            return response.json()
+
+        login = post("/api/auth/login", {"username": "alice", "password": "test-only"})
+        client.headers["X-CSRF-Token"] = login["csrf_token"]
+        path = "/api/conversations/" + post("/api/conversations", {})["conversation_id"]
+
+        def ask(case_id, scope):
+            question = {"content": BY_ID[case_id]["question"], "as_of": "2026-12-31"}
+            draft = post(path + "/messages", question)["draft"]
+            selection = {key: draft[key] for key in ("draft_id", "revision")}
+            version = post(path + "/criteria/confirm", {**selection, "scope": scope})["criteria_version"]
+            page = post(path + "/search", {"criteria_version": version, "scope": scope})
+            assert page["source"] == "database"
+            met = [r["application_id"] for r in page["items"]]
+            return page, met, sorted({u["application_id"] for u in page["unverifiable"]})
+
+        first, met, _ = ask("scie-paper-2y", {"type": "initial"})
+        assert met == ["A01", "A02", "A03"]
+        base = {"type": "base", "candidate_version": first["candidate_version"]}
+        # 혼자 검색하면 A09도 충족하고 A05, A08, A10이 확인 불가다.
+        second, met, unverifiable = ask("cs-phd", base)
+        assert (met, unverifiable) == (["A01", "A03"], [])
+        narrowed = {**base, "type": "result", "result_id": second["result_id"]}
+        assert ask("scie-science-paper-3y", narrowed)[1] == ["A01", "A03"]
+        assert ask("industry-5y", narrowed)[1:] == (["A01"], ["A03"])
+        assert ask("scie-science-paper-3y", base)[1] == ["A01", "A02", "A03"]
+        assert ask("kci-paper-3y-min-3", base)[1:] == ([], ["A03"])

@@ -184,8 +184,10 @@ COUNTED = {
 }
 
 
-def build(criteria: Criteria) -> tuple[str, dict]:
+def build(criteria: Criteria, application_ids: list[str] | None = None) -> tuple[str, dict]:
     """지원서마다 한 행을 반환하는 SQL을 만든다. 조건을 확실히 못 맞춘 지원서는 빠진다.
+
+    application_ids가 있으면 그 지원서만 조회한다. None은 전체, 빈 목록은 0건이다.
 
     결과 컬럼: apply_no, research_field, verdict, 그리고 rule_ids() 순서대로
     rule_N(판정), found_N(근거 논문, 학위, 경력), missing_N(확인 불가한 기록). 뒤의 둘은 세는 조건에만 있다.
@@ -258,6 +260,10 @@ def build(criteria: Criteria) -> tuple[str, dict]:
         ctes.insert(0, FIRST_AUTHOR_PAPERS)
     with_clause = "WITH " + ",".join(ctes) if ctes else ""
     required = _combine(criteria.required, names)
+    scope = ""
+    if application_ids is not None:
+        params["scope"] = application_ids
+        scope = "AND p.apply_no = ANY(%(scope)s::text[])"
     return (
         f"""{with_clause}
 SELECT p.apply_no, field.label AS research_field, {required} AS verdict, {", ".join(columns)}
@@ -265,7 +271,7 @@ FROM applicants AS p
 LEFT JOIN code_labels AS field ON field.kind = 'field' AND field.code = p.field_code
 {" ".join(joins)}
 CROSS JOIN LATERAL (SELECT {", ".join(verdicts)}) AS v
-WHERE ({required}) IS NOT FALSE
+WHERE ({required}) IS NOT FALSE {scope}
 ORDER BY p.apply_no""",
         params,
     )

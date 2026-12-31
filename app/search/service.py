@@ -34,13 +34,20 @@ class DatabaseSearch:
         ]
 
     def search(self, criteria: Criteria) -> Matches:
+        return self._run(criteria, None)
+
+    def search_within(self, criteria: Criteria, application_ids: frozenset[str]) -> Matches:
+        """앞 결과의 지원서 안에서만 찾는다. 범위 밖 지원서는 건수 제한과 확인 불가에도 들어가지 않는다."""
+        return self._run(criteria, sorted(application_ids))  # None은 전체 검색이 되지 않고 오류가 난다.
+
+    def _run(self, criteria: Criteria, application_ids: list[str] | None) -> Matches:
         rules = builder.all_rules(criteria)
         preferred = {rule.id for rule in criteria.preferred}
         unavailable = {issue.criterion_id: issue for issue in self.unavailable(criteria)}
         missing = [issue for key, issue in unavailable.items() if key in preferred]
 
         items = []
-        for row in runner.candidates(*builder.build(criteria), self.connect):
+        for row in runner.candidates(*builder.build(criteria, application_ids), self.connect):
             apply_no = row["apply_no"]
             met = [(n, rule) for n, rule in enumerate(rules) if row[f"rule_{n}"]]
             missing += [

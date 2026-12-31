@@ -4,7 +4,9 @@
 
 ## 실행
 
-[인증 설정](../README.md)에 따라 개발 DB를 지정한다. 기존 설치도 `python -m app.auth_admin migrate`를 실행해 004까지 적용한다. [대화 API](CONVERSATIONS.md)로 로그인 후 대화를 만들고, 아래 경로 앞에 `/api/conversations/{cid}`를 붙인다. POST와 PATCH에는 Origin, X-CSRF-Token과 작업마다 새로운 Idempotency-Key가 필요하다. 네트워크 재시도 시에만 같은 키와 본문을 재사용한다.
+1. [인증 설정](../README.md)에 따라 앱 개발 DB를 지정하고 `python -m app.auth_admin migrate`로 005까지 적용합니다.
+2. 로그인 후 [대화 API](CONVERSATIONS.md)로 대화를 만듭니다. 아래 경로 앞에 `/api/conversations/{cid}`를 붙입니다.
+3. POST와 PATCH에는 `Origin`, `X-CSRF-Token`과 작업별 `Idempotency-Key`가 필요합니다. 네트워크 오류로 같은 요청을 재시도할 때만 키와 본문을 재사용합니다.
 
 | 순서 | 요청 | 확인할 내용 |
 |---|---|---|
@@ -24,7 +26,12 @@
 | `mock` (기본) | C-05 없이 기존 가상 정답으로 검색한다. |
 | `database` | C-05의 `app.search.service.DatabaseSearch`를 사용한다. 검색 전용 DB 설정은 C의 설치 안내를 따른다. |
 
-알 수 없는 설정이나 `database` 선택 시 C-05 모듈 누락은 시작 오류다. 조회 실패 시 모의 결과로 대체하지 않는다. `source`는 검색 엔진을 나타내며 사용한 데이터가 가상인지 실데이터인지는 구분하지 않는다. 조건 추출은 `FIRST_SEARCH_EXTRACTOR`로 따로 고른다. `mock`(기본)은 등록된 예문만 인식하고, `ai`는 `AI_URL`의 `POST /extract`로 Qwen에 해석을 맡긴다. 연결할 수 없으면 503 `AI_UNAVAILABLE`을 반환하고 메시지를 저장하지 않는다. 조건으로 옮기지 못한 말은 응답의 `assistant_content`에 이유와 함께 적는다.
+**어디에서 문제가 생겼는지 확인하는 법**
+
+- 서버가 시작되지 않으면 설정값과 `database` 모드에 필요한 C-05 모듈을 확인합니다.
+- 검색이 실패해도 모의 결과로 전환하지 않습니다. `source`는 검색 엔진을 나타냅니다. 가상 DB와 회사 DB는 모두 `database`로 표시될 수 있습니다.
+- 질문 해석 방식은 `FIRST_SEARCH_EXTRACTOR`로 선택합니다. 기본값 `mock`은 등록된 예문을 처리합니다. `ai`는 `AI_URL`의 `POST /extract`로 Qwen에 질문을 보냅니다.
+- AI에 연결할 수 없으면 503 `AI_UNAVAILABLE`을 반환하고 메시지를 저장하지 않습니다. AI가 조건을 놓쳤다고 알린 경우에는 `assistant_content`에서 이유를 확인합니다.
 
 - 배포 전에 `python -m app.auth_admin migrate`를 실행한다. 004는 기존 결과에 `mock`을 부여한다.
 - 조건 버전마다 최초 결과와 출처를 함께 저장한다. 설정 변경 후에도 재시도와 페이지 조회에는 저장한 출처가 표시된다. 다른 엔진으로 다시 검색하려면 새 조건을 확정한다.
@@ -81,4 +88,4 @@
 
 기존 분야 단독 예시는 [가상 데이터](../db/seed.sql)의 분야별 지원서 번호를 사용한다. 예시 문장과 일치하지 않으면 일반 메시지로 저장한다. 제공되지 않는 검색 조합은 422 `MOCK_NOT_CONFIGURED`로 구분한다. 검색 결과가 실제로 0건인 예시는 201과 빈 배열을 반환한다.
 
-DB 모드의 지원서별 논문 집계와 코드 해석은 [C의 검색 모듈](../app/search/)에서 처리한다. 실제 자연어 조건 추출은 아직 연결하지 않았다. [M1 협의 안건](MILESTONES.md)에서 담당자와 규격을 확정한다.
+DB 모드의 지원서별 논문 집계와 코드 해석은 [C의 검색 모듈](../app/search/)에서 처리한다. 자연어 질문은 [AI 서버 연결 설정](../README.md#프로젝트-개요)을 사용한다. [협의 문서](MILESTONES.md)에서 모호한 조건을 어떻게 다룰지 확인할 수 있다.

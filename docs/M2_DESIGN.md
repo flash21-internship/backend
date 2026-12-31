@@ -2,7 +2,9 @@
 
 **v0.2 · B 구현** | [프론트 연동 명세](M2_API.md) · [OpenAPI](M2.openapi.json)
 
-M2의 기준은 한 대화 안에서 기본 후보군을 고정하고, 그 안에서 여러 결과를 만들며, 과거 결과를 검색 없이 복원하는 것이다. M1 기준은 [서비스](https://github.com/flash21-internship/backend/blob/dev/app/first_search/service.py), [저장소](https://github.com/flash21-internship/backend/blob/dev/app/first_search/repository.py), [003](https://github.com/flash21-internship/backend/blob/dev/app/migrations/003_first_search.sql)·[004](https://github.com/flash21-internship/backend/blob/dev/app/migrations/004_result_source.sql), [공통 모델](https://github.com/flash21-internship/backend/blob/dev/app/first_search/contracts.py)을 기준으로 조사했다.
+**이력 탭은 검색 당시의 조건과 근거를 보여 줍니다.** 첫 검색 R1에서 조건을 추가해 R2를 만들어도 R1은 유지됩니다. R2에서 검색을 이어가면 R2에 포함된 지원서만 새 조건으로 평가합니다.
+
+[검색 서비스](../app/first_search/service.py) · [이력 저장소](../app/first_search/repository.py) · [조건 모델](../app/first_search/contracts.py) · [기존 결과 이관](../app/migrations/005_result_history.sql)
 
 ## 1. 결정 사항
 
@@ -38,7 +40,9 @@ M1에서는 대화별 후보군 버전으로 라벨을 만들었다. M2에서는
 5. C에 추가 조건과 허용 범위를 전달한다. C가 범위 안에서 조건을 판정하고 정렬·제한을 적용한다. B는 결과와 확인 불가의 지원서 ID, 근거 참조, 중복을 재검사한다. 범위 위반은 502로 전체 저장을 중단한다. 허용 집합이 비면 성공 0건으로 저장한다. 미지정 범위와 빈 집합은 다르다.
 6. 후속 근거는 추가 필터에 대한 신규 근거다. 이전 근거는 부모의 불변 스냅샷에서 읽는다. 부모 조건을 재실행하지 않는다. 데이터가 바뀌어도 과거 멤버십은 보존되지만 추가 조건은 실행 시점의 원천 데이터로 평가된다.
 
-**C-06 협의안** — 기존 `search(criteria)`는 최초 검색용으로 유지한다. 후속용 `search_within(criteria, application_ids)`는 중복 없는 서버 내부 문자열 ID 집합만 받는다. C가 동의하기 전에는 B의 별도 어댑터와 모의 구현으로 분리한다. C가 준비되지 않으면 후속 검색은 503으로 종료한다. 무제한 조회 후 첫 페이지에서 필터링하면 범위 밖 행이 한도를 차지할 수 있다. DB 모드와 모의 모드가 달라진 과거 결과는 열람만 허용하고 후속 검색은 409로 새 기본 검색을 안내한다.
+**C-06에서 검색 범위를 지키는 방법** — 첫 검색은 `search(criteria)`를 호출합니다. 후속 검색은 서버가 중복을 제거한 지원서 ID 집합을 `search_within(criteria, application_ids)`에 전달합니다. SQL에서 범위를 먼저 제한해야 범위 밖 지원서가 조회 한도를 차지하지 않습니다.
+
+DB와 모의 검색 사이에서 모드가 달라지면 과거 결과는 열람만 가능합니다. 해당 결과에서 다시 좁히려 하면 409를 반환하고 새 기본 검색을 안내합니다.
 
 ## 3. B-06 저장 및 마이그레이션
 
@@ -66,11 +70,9 @@ M1에서는 대화별 후보군 버전으로 라벨을 만들었다. M2에서는
 - 최신 확정본에 대응하는 결과가 없으면 이력에서 pending_search를 생성한다. 실패 메시지나 실행 중 상태로 단정하지 않는다. 새 확정이 이전 미실행본을 대체한다. 이력과 선택 상태는 동일 DB 스냅샷에서 읽는다.
 - 임시 보관안은 대화 수명에 맞추고 별도 만료·삭제 API는 두지 않는다. B·C가 만료 정책을 정하면 결과 참조와 저장된 멱등 응답도 함께 처리한다.
 
-## 5. 구현 순서와 인수 조건
+## 5. 변경 후 확인할 시나리오
 
-1. B의 API 요청·응답 모델, 마이그레이션과 저장소부터 추가한다. 공용 C 모델 변경은 합의 후 진행한다.
-2. B-05의 확정 범위와 부모 검증, B-06의 이력 조회·선택·저장 경로를 모의 검색으로 연결한다. A는 [연동 예시](M2_API.md)로 UI를 병행한다.
-3. C-06 연결 후 별도 개발 DB에서 아래 시나리오를 자동화한다. B 단독 경로는 tests/first_search/test_history.py에서 모의 검색과 임시 PostgreSQL로 검증한다.
+[이력 테스트](../tests/first_search/test_history.py)는 모의 검색과 임시 PostgreSQL로 조건 확정·저장·복원을 확인합니다. [검색 테스트](../tests/search/test_search.py)는 실제 SQL에서 범위가 지켜지는지 확인합니다. 화면에서 재현할 때는 [API 호출 순서](M2_API.md)를 참고하세요.
 
 | 시나리오 | 기대 결과 |
 |---|---|

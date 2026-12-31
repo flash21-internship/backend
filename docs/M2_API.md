@@ -2,7 +2,13 @@
 
 **v0.2 B 구현 · 미배포** | [OpenAPI 3.1과 전체 JSON 예시](M2.openapi.json) · [저장 구조와 처리 순서](M2_DESIGN.md) · [기존 M1 API](https://github.com/flash21-internship/backend/blob/dev/docs/API.md)
 
-Antigravity는 OpenAPI의 각 성공 응답에 있는 `content.application/json.example`을 테스트 데이터로 사용할 수 있다. 이 브랜치에서 앱 전용 PostgreSQL을 대상으로 `python -m app.auth_admin migrate`로 005까지 적용한 뒤 `FIRST_SEARCH_BACKEND=mock`으로 실행하면 실제 HTTP API와 저장·복원 흐름을 사용할 수 있다. 검색 입력은 등록된 M1 예문을 사용한다. 예시의 `database`는 형식 설명용이다. DB 모드의 후속 검색은 앞 결과의 지원서 안에서만 SQL로 조회한다. 실패 시 모의 데이터로 자동 전환하지 않는다.
+**어떤 요청을 보내야 하나요?** 추가 조건을 적용하려면 범위를 선택하고 조건을 확정한 뒤 검색합니다. 이전 탭으로 돌아갈 때는 저장된 결과를 열고 선택만 기록합니다. 검색을 다시 실행할 필요가 없습니다.
+
+### 로컬에서 확인하기
+
+1. 앱 전용 PostgreSQL에 `python -m app.auth_admin migrate`로 005까지 적용합니다.
+2. 등록된 M1 예문으로 저장과 복원만 확인하려면 `FIRST_SEARCH_BACKEND=mock`을 사용합니다. 테스트 데이터는 [OpenAPI](M2.openapi.json)의 `content.application/json.example`에서 가져올 수 있습니다.
+3. SQL로 범위 제한을 확인하려면 `FIRST_SEARCH_BACKEND=database`로 실행합니다. 조회에 실패해도 모의 데이터로 자동 전환하지 않습니다.
 
 ## 1. 화면에서 호출하는 순서
 

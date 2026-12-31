@@ -230,7 +230,7 @@ R2를 선택할 때는 최신 `selection_revision`과 `target={"type":"result","
 ## 4. 오류와 복구
 
 ```json
-{"error":{"code":"STALE_VERSION","message":"검색 범위와 조건을 다시 확인해 주세요.","retryable":false},"request_id":"00000000-0000-4000-8000-000000000008"}
+{"error":{"code":"STALE_VERSION","message":"현재 조건을 다시 확인해 주세요.","retryable":false},"request_id":"00000000-0000-4000-8000-000000000008"}
 ```
 
 | HTTP | 코드 | 화면 처리 |

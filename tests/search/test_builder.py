@@ -47,12 +47,16 @@ def split(rows):
 def test_expected_answers(db, case):
     want = case["criteria"]
     items = [field("f", want["field"])] if want["field"] else []
+    if group := want.get("group"):
+        items.append({"id": "g", "field": "field_group", "operator": "eq", "value": {"group": group}})
     tables = {}
     if want["paper"]:
         tables[len(items)] = "achievements"
         rule = paper("p", want["paper"]["years"], want["paper"]["min_count"])
         if want["paper"].get("journal_index") == "SCIE":
             rule["field"] = "scie_first_author_count"
+        elif want["paper"].get("journal_index") == "KCI":
+            rule |= {"field": "paper_count", "value": {"min_count": want["paper"]["min_count"], "indexes": ["KCI"]}}
         items.append(rule)
     if want["degree"]:
         tables[len(items)] = "degrees"
@@ -261,6 +265,7 @@ def group(id, name, **answers):
 
 
 def test_field_group_and_answers(db):
+    db.execute("DELETE FROM code_labels WHERE kind = 'group'")
     db.execute("INSERT INTO code_labels VALUES ('group', 'F1', '이공')")  # 인공지능만 계열을 안다.
     assert split(run(db, criteria(group("g", "이공")))) == (
         ["A01", "A03", "A05", "A06", "A07", "A10"], ["A02", "A04", "A08", "A09"]
@@ -283,6 +288,7 @@ def test_field_group_and_answers(db):
 def test_conditions_per_group_are_combined_from_rules(db, journal, name, indexes, verdict):
     """계열마다 다른 자격도 사용자가 말한 조건의 조합만으로 표현한다."""
     journal(papers())
+    db.execute("DELETE FROM code_labels WHERE kind = 'group'")
     if name:
         db.execute("INSERT INTO code_labels VALUES ('group', 'F1', %s)", [name])
     db.execute("DELETE FROM achievements")

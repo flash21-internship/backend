@@ -22,6 +22,9 @@ REFERENCES = {
     "J02": ("A02", "가상 학술지 논문 2"),
     "J03": ("A03", "가상 학술지 논문 3"),
     "J04": ("A03", "가상 학술지 논문 4"),
+    "J08": ("A04", "가상 국내논문 1"),
+    "J09": ("A04", "가상 국내논문 2"),
+    "J10": ("A04", "가상 국내논문 3"),
     "R01": ("A01", "가상 논문 1"),
     "R03": ("A02", "가상 논문 5"),
     "R04": ("A03", "가상 논문 2"),
@@ -35,6 +38,7 @@ REFERENCES = {
     "C01": ("A01", "가상전자 연구원"),
     "C08": ("A08", "예시데이터 연구원"),
     "C09": ("A08", "샘플데이터 팀장"),
+    "C12": ("A01", "샘플대학교 연구교수"),
 }
 EVIDENCE = {
     "achievements": ("top_first_author_count", "paper"),
@@ -53,6 +57,8 @@ def paper_field(paper):
             return "scie_first_author_count"
         if paper.get("top_venue"):
             return "top_first_author_count"
+    elif paper.get("journal_index") == "KCI":
+        return "paper_count"
     raise ValueError("Unsupported mock paper criteria")
 
 
@@ -60,12 +66,19 @@ def conditions(spec):
     items = []
     if spec["field"]:
         items.append(field(spec["field"]))
+    if spec.get("group"):
+        items.append(
+            dict(field="field_group", operator="eq", value={"group": spec["group"]})
+        )
     if paper := spec["paper"]:
+        name, count = paper_field(paper), paper["min_count"]
+        if name == "paper_count":
+            count = {"min_count": count, "indexes": [paper["journal_index"]]}
         items.append(
             dict(
-                field=paper_field(paper),
+                field=name,
                 operator="gte",
-                value=paper["min_count"],
+                value=count,
                 years=paper["years"],
             )
         )

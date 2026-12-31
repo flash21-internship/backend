@@ -38,9 +38,10 @@ def test_c_fixtures(case):
         assert (
             fields[item.criterion_id]
             == {
-                "paper": "scie_first_author_count"
-                if case["id"].startswith("scie-")
-                else "top_first_author_count",
+                "paper": {
+                    "scie": "scie_first_author_count",
+                    "kci": "paper_count",
+                }.get(case["id"].split("-")[0], "top_first_author_count"),
                 "degree": "degree",
                 "career": "career",
             }[item.type]

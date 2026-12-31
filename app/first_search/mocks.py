@@ -143,7 +143,7 @@ class MockSearch:
                 )
                 for ref in case["unknown_apply_nos"]
                 for rule in rules
-                if rule.field != "research_field"
+                if rule.field not in ("research_field", "field_group")
             )
 
         preferred = {}

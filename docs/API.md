@@ -6,7 +6,7 @@
 
 **M1은 첫 검색까지 지원한다.** 질문 해석은 등록된 예문을 인식하는 `MockAI`가 맡는다. 검색은 서버 설정에 따라 가상 정답 또는 PostgreSQL을 사용한다. 자유 질의 해석, 직전 결과에서 좁히기, 문서 업로드는 아직 제공하지 않는다.
 
-> [#25](https://github.com/flash21-internship/backend/pull/25)에서 검색 조건과 확인 불가 응답이 확장됐다. 아래 예시는 모의 검색 기준이다. 해당 버전의 [DB 검색 테스트](https://github.com/flash21-internship/backend/actions/runs/52702263462)에서 실패가 발생해 DB 모드는 재검증이 필요하다.
+> [#25](https://github.com/flash21-internship/backend/pull/25)에서 검색 조건과 확인 불가 응답이 확장됐다. 아래 예시는 모의 검색 기준이다. 해당 버전에서 실패한 DB 검색 테스트는 [#27](https://github.com/flash21-internship/backend/pull/27)에서 해결하고 [재검증](../ROADMAP.md#m1-후속-검증)했다.
 
 ## 1. 공통 규칙
 

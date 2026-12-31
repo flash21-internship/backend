@@ -78,6 +78,7 @@ def test_paper_count_passes_the_guard_and_returns_evidence(db):
 
 
 def test_unknown_group_is_asked_and_the_answer_is_used(db):
+    db.execute("DELETE FROM code_labels WHERE kind = 'group'")
     db.execute("INSERT INTO code_labels VALUES ('group', 'F1', '이공')")
     db.execute("UPDATE applicants SET field_code = NULL WHERE apply_no = 'A08'")
     rule = {"id": "g", "field": "field_group", "operator": "eq", "value": {"group": "이공"}}
@@ -125,6 +126,21 @@ def test_open_ended_career_is_counted_only_after_the_answer(db):
 def test_paper_unknown_lists_the_paper(db):
     asked = by_applicant(search(db, criteria(PAPER)))
     assert [r.id for r in asked["A04"].records] == ["R08"]
+
+
+def test_scie_count_change_updates_results_and_reasons(db):
+    """게재일 없는 논문(J05) 한 편은 1편 조건에서만 결과를 바꿀 수 있다."""
+    scie = {**PAPER, "field": "scie_first_author_count"}
+    one = search(db, criteria(scie))
+    assert [r.application_id for r in one.items] == ["A01", "A02", "A03"]
+    [issue] = one.unverifiable
+    assert (issue.application_id, issue.criterion_id) == ("A05", "p")
+    assert issue.reason == "논문의 학술지 분류, 저자 구분 또는 게재일을 확인할 수 없음"
+    assert [r.id for r in issue.records] == ["J05"]
+
+    two = search(db, criteria({**scie, "value": 2}))
+    assert [(r.application_id, [e.id for e in r.evidence]) for r in two.items] == [("A03", ["J03", "J04"])]
+    assert two.unverifiable == []
 
 
 def test_zero_threshold_still_has_evidence(db):
@@ -286,7 +302,9 @@ def test_m1_question_to_result(database, local_source, monkeypatch, question_id,
 
     assert [item["application_id"] for item in items] == expected["apply_nos"]
     rules = {rule["field"]: rule["id"] for rule in draft["required"]["items"]}
-    paper_field = "scie_first_author_count" if answer_id.startswith("scie-") else "top_first_author_count"
+    paper_field = {"scie": "scie_first_author_count", "kci": "paper_count"}.get(
+        answer_id.split("-")[0], "top_first_author_count"
+    )
     for table, kind, field in (
         ("achievements", "paper", paper_field),
         ("degrees", "degree", "degree"),
@@ -304,6 +322,7 @@ def test_m1_question_to_result(database, local_source, monkeypatch, question_id,
         assert sorted((u["application_id"], u["criterion_id"]) for u in page["unverifiable"]) == [
             (ref, key) for ref in ("A05", "A10") for key in ("k1", "k2")
         ]
+    assert all(u["reason"] and u["records"] for u in page["unverifiable"])
     # 한 지원서에 확인 불가한 조건이 여러 개일 수 있다.
     assert sorted({u["application_id"] for u in page["unverifiable"]}) == expected["unknown_apply_nos"]
 

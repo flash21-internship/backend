@@ -5,7 +5,8 @@ INSERT INTO code_labels (kind, code, label) VALUES
   ('achievement', 'K1', '논문'), ('achievement', 'SCIE', '논문'), ('index', 'SCIE', 'SCIE'), ('achievement', 'K2', '특허'),
   ('author', 'W1', '1저자'), ('author', 'W2', '공동1저자'), ('author', 'W3', '공동저자'),
   ('level', 'L1', '학사'), ('level', 'L2', '석사'), ('level', 'L3', '박사'),
-  ('workplace', 'P1', '대학'), ('workplace', 'P2', '산업체');
+  ('workplace', 'P1', '대학'), ('workplace', 'P2', '산업체'),
+  ('achievement', 'KCI', '논문'), ('index', 'KCI', 'KCI'), ('group', 'F1', '이공'), ('group', 'F2', '이공');
 
 INSERT INTO top_venues (alias, name) VALUES
   ('neurips', 'NeurIPS'), ('nips', 'NeurIPS'), ('cvpr', 'CVPR'), ('icra', 'ICRA');
@@ -51,6 +52,14 @@ INSERT INTO achievements (id, apply_no, kind_code, title, venue, author_code, pu
   ('J06', 'A02', 'SCIE', '가상 학술지 논문 2', '가상 학술지', 'W2', '2025-03-05', '10.0000/DEMO.2'),
   ('J07', 'A08', 'SCIE', '가상 학술지 논문 7', '가상 학술지', 'W3', '2025-03-05', NULL);
 
+-- KCI 시연용 가상 논문. 최근 3년은 2024-01-01부터다.
+INSERT INTO achievements (id, apply_no, kind_code, title, venue, author_code, published_at, doi) VALUES
+  ('J08', 'A04', 'KCI', '가상 국내논문 1', '가상 국내학술지', 'W3', '2024-01-01', NULL),     -- 최근 3년의 첫날
+  ('J09', 'A04', 'KCI', '가상 국내논문 2', '가상 국내학술지', 'W3', '2025-04-01', NULL),
+  ('J10', 'A04', 'KCI', '가상 국내논문 3', '가상 국내학술지', 'W3', '2026-09-30', NULL),
+  ('J11', 'A06', 'KCI', '가상 국내논문 4', '가상 국내학술지', 'W3', '2025-04-01', NULL),
+  ('J12', 'A06', 'KCI', '가상 국내논문 5', '가상 국내학술지', 'W3', '2026-04-01', NULL);     -- 등급을 모르는 R10까지 더하면 3편일 수 있음
+
 INSERT INTO degrees (id, apply_no, level_code, university, major, acquired_at) VALUES
   ('E01', 'A01', 'L3', '가상대학교', '컴퓨터공학', '2020-02-20'),
   ('E02', 'A02', 'L3', '예시대학교', '기계공학', '2019-08-20'),
@@ -78,4 +87,5 @@ INSERT INTO careers (id, apply_no, institution, position, workplace_code, starte
   ('C08', 'A08', '예시데이터', '연구원', 'P2', '2012-01-01', '2014-12-31'),
   ('C09', 'A08', '샘플데이터', '팀장', 'P2', '2016-01-01', '2017-12-31'),    -- C08과 합쳐 5년
   ('C10', 'A09', '가상전자', '연구원', 'P2', '20150101', '20171231'),
-  ('C11', 'A09', '예시소프트', '책임연구원', 'P2', '2018-03-01', NULL);
+  ('C11', 'A09', '예시소프트', '책임연구원', 'P2', '2018-03-01', NULL),
+  ('C12', 'A01', '샘플대학교', '연구교수', 'P1', '2024-01-01', '2025-06-30');
